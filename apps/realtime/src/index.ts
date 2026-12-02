@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { jwtVerify } from "jose";
 import { Server, type Socket } from "socket.io";
@@ -6,6 +7,7 @@ import { validatePlayerMove } from "@virtual-office/domain";
 import {
   AUTO_AWAY_MS,
   AvatarConfigSchema,
+  ChatSendSchema,
   DEFAULT_AVATAR_CONFIG,
   PlayerEmoteSchema,
   PlayerMoveSchema,
@@ -41,6 +43,8 @@ interface ActivePlayerState extends PlayerSnapshot {
   lastActivityAt: number;
   moveWindowStart: number;
   moveCountInWindow: number;
+  chatWindowStart: number;
+  chatCountInWindow: number;
 }
 
 export async function verifyRealtimeJwt(
@@ -252,6 +256,8 @@ export function createRealtimeApp(
         lastActivityAt: now,
         moveWindowStart: now,
         moveCountInWindow: 0,
+        chatWindowStart: now,
+        chatCountInWindow: 0,
       };
 
       playerByUser.set(user.userId, playerState);
@@ -364,6 +370,46 @@ export function createRealtimeApp(
       io.to(`room:${player.roomId}`).emit("player:emote", {
         userId: player.userId,
         emote: parsed.data.emote,
+      });
+    });
+
+    socket.on("chat:send", (rawPayload: unknown) => {
+      const player = playerByUser.get(user.userId);
+      if (!player || player.socketId !== socket.id) return;
+
+      const parsed = ChatSendSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        socket.emit("chat:error", {
+          message: parsed.error.issues[0]?.message ?? "Pesan tidak valid",
+        });
+        return;
+      }
+
+      const now = Date.now();
+      if (now - player.chatWindowStart >= 5000) {
+        player.chatWindowStart = now;
+        player.chatCountInWindow = 0;
+      }
+      player.chatCountInWindow += 1;
+      if (player.chatCountInWindow > 5) {
+        socket.emit("chat:error", {
+          message: "Terlalu cepat mengirim pesan. Tunggu beberapa detik.",
+        });
+        return;
+      }
+
+      const safeText = parsed.data.text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+
+      player.lastActivityAt = now;
+      io.to(`room:${player.roomId}`).emit("chat:message", {
+        id: randomUUID(),
+        userId: player.userId,
+        displayName: player.displayName,
+        text: safeText,
+        createdAt: new Date(now).toISOString(),
       });
     });
 

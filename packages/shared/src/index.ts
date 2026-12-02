@@ -47,9 +47,13 @@ export const ToggleUserActiveSchema = z.object({
 export const AvatarConfigSchema = z.object({
   body: z.enum(["body-1", "body-2", "body-3", "body-4"]).default("body-1"),
   hair: z.enum(["hair-1", "hair-2", "hair-3", "hair-4"]).default("hair-1"),
-  top: z.enum(["top-1", "top-2", "top-3", "top-4"]).default("top-1"),
+  top: z
+    .enum(["top-1", "top-2", "top-3", "top-4", "top-5", "top-6"])
+    .default("top-1"),
   bottom: z.enum(["bottom-1", "bottom-2", "bottom-3", "bottom-4"]).default("bottom-1"),
-  accessory: z.enum(["none", "glasses", "hat", "headset"]).default("none"),
+  accessory: z
+    .enum(["none", "glasses", "hat", "headset", "crown", "scarf"])
+    .default("none"),
 });
 export type AvatarConfigInput = z.infer<typeof AvatarConfigSchema>;
 
@@ -81,6 +85,22 @@ export type EmoteKey = z.infer<typeof EmoteKeySchema>;
 
 export const PlayerEmoteSchema = z.object({
   emote: EmoteKeySchema,
+});
+
+export const ChatSendSchema = z.object({
+  text: z.string().trim().min(1, "Pesan kosong").max(500, "Maksimal 500 karakter"),
+});
+
+export interface ChatMessagePayload {
+  id: string;
+  userId: string;
+  displayName: string;
+  text: string;
+  createdAt: string;
+}
+
+export const BuyItemSchema = z.object({
+  itemId: z.string().min(1),
 });
 
 export interface PlayerSnapshot {
