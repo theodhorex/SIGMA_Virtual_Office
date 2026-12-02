@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: virtual_office
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d virtual_office"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/virtual_office?schema=public
+      NEXTAUTH_URL: http://localhost:3000
+      AUTH_SECRET: ${AUTH_SECRET:-dev-auth-secret-minimal-32-karakter}
+      NEXT_PUBLIC_REALTIME_URL: http://localhost:3001
+      REALTIME_TOKEN_SECRET: ${REALTIME_TOKEN_SECRET:-dev-realtime-secret}
+    ports:
+      - "3000:3000"
+
+  realtime:
+    build:
+      context: .
+      dockerfile: apps/realtime/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/virtual_office?schema=public
+      REALTIME_PORT: "3001"
+      REALTIME_TOKEN_SECRET: ${REALTIME_TOKEN_SECRET:-dev-realtime-secret}
+      WEB_ORIGIN: http://localhost:3000
+    ports:
+      - "3001:3001"
+
+volumes:
+  pgdata:
