@@ -212,7 +212,50 @@ function createLobbyRoomData(): RoomData {
       { id: "ruang-fokus", type: "private", x: 5, y: 15, w: 5, h: 7 },
     ],
     spawns: [{ x: 12, y: 5 }],
-    portals: [],
+    portals: [{ x: 17, y: 21, toRoomId: "meeting-hall", toX: 12, toY: 12 }],
+  };
+}
+
+function createMeetingHallRoomData(): RoomData {
+  const w = 24;
+  const h = 16;
+  const floor = Array.from({ length: w * h }, () => 1);
+  const wall = Array.from({ length: w * h }, (_, idx) => {
+    const x = idx % w;
+    const y = Math.floor(idx / w);
+    if (y === 0 && x >= 8 && x <= 15) return 2; // jendela besar atas
+    return x === 0 || y === 0 || x === w - 1 || y === h - 1 ? 1 : 0;
+  });
+
+  // Karpet ruang rapat kiri & area arcade kanan
+  for (let y = 3; y <= 11; y++) {
+    for (let x = 2; x <= 11; x++) floor[y * w + x] = 3;
+    for (let x = 14; x <= 21; x++) floor[y * w + x] = 5;
+  }
+
+  return {
+    size: { w, h },
+    tiles: { floor, wall },
+    objects: [
+      { id: "mh-table-1", type: "meeting_table", x: 5, y: 6, rotation: 0, solid: true },
+      { id: "mh-table-2", type: "meeting_table", x: 6, y: 6, rotation: 0, solid: true },
+      { id: "mh-table-3", type: "meeting_table", x: 7, y: 6, rotation: 0, solid: true },
+      { id: "mh-table-4", type: "meeting_table", x: 8, y: 6, rotation: 0, solid: true },
+      { id: "mh-chair-1", type: "chair", x: 5, y: 5, rotation: 0, solid: false },
+      { id: "mh-chair-2", type: "chair", x: 7, y: 5, rotation: 0, solid: false },
+      { id: "mh-chair-3", type: "chair", x: 6, y: 7, rotation: 0, solid: false },
+      { id: "mh-chair-4", type: "chair", x: 8, y: 7, rotation: 0, solid: false },
+      { id: "mh-quiz-1", type: "quiz_machine", x: 16, y: 4, rotation: 0, solid: true },
+      { id: "mh-quiz-2", type: "quiz_machine", x: 18, y: 4, rotation: 0, solid: true },
+      { id: "mh-leaderboard", type: "leaderboard", x: 20, y: 4, rotation: 0, solid: true },
+      { id: "mh-sofa-1", type: "sofa_h", x: 16, y: 9, rotation: 0, solid: true },
+      { id: "mh-sofa-2", type: "sofa_h", x: 17, y: 9, rotation: 0, solid: true },
+      { id: "mh-plant-1", type: "plant_pot", x: 2, y: 2, rotation: 0, solid: true },
+      { id: "mh-plant-2", type: "plant_pot", x: 21, y: 2, rotation: 0, solid: true },
+    ],
+    zones: [{ id: "aula-rapat", type: "private", x: 2, y: 3, w: 10, h: 9 }],
+    spawns: [{ x: 12, y: 12 }],
+    portals: [{ x: 12, y: 14, toRoomId: "lobby", toX: 17, toY: 19 }],
   };
 }
 
@@ -279,6 +322,49 @@ async function main() {
     where: { id: lobby.id },
     data: { name: "Kantor Utama", publishedVersionId: version.id },
   });
+
+  const meetingHall = await prisma.room.upsert({
+    where: { slug: "meeting-hall" },
+    update: {},
+    create: {
+      slug: "meeting-hall",
+      name: "Aula Rapat & Arcade",
+      isLobby: false,
+    },
+  });
+
+  const meetingHallData = createMeetingHallRoomData();
+  const mhVersion = await prisma.roomVersion.upsert({
+    where: { roomId_version: { roomId: meetingHall.id, version: 1 } },
+    update: { data: meetingHallData, status: "PUBLISHED" },
+    create: {
+      roomId: meetingHall.id,
+      version: 1,
+      data: meetingHallData,
+      status: "PUBLISHED",
+      createdBy: admin.id,
+    },
+  });
+
+  await prisma.room.update({
+    where: { id: meetingHall.id },
+    data: { name: "Aula Rapat & Arcade", publishedVersionId: mhVersion.id },
+  });
+
+  // Seed katalog item Toko Avatar (AVA-3)
+  const shopItems = [
+    { assetKey: "top-5", name: "Jas Kantor Eksekutif", slot: "TOP" as const, price: 40 },
+    { assetKey: "top-6", name: "Hoodie Zamrud Studio", slot: "TOP" as const, price: 30 },
+    { assetKey: "scarf", name: "Syal Merah Hangat", slot: "ACCESSORY" as const, price: 25 },
+    { assetKey: "crown", name: "Mahkota Emas", slot: "ACCESSORY" as const, price: 80 },
+  ];
+  for (const item of shopItems) {
+    await prisma.item.upsert({
+      where: { assetKey: item.assetKey },
+      update: { name: item.name, price: item.price, isActive: true },
+      create: item,
+    });
+  }
 
   // Reset posisi tersimpan user ke spawn baru agar tidak terjebak furnitur lama
   await prisma.user.updateMany({

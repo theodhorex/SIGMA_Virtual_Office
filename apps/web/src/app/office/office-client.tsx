@@ -7,6 +7,7 @@ import { io, type Socket } from "socket.io-client";
 import {
   DEFAULT_AVATAR_CONFIG,
   type AvatarConfigInput,
+  type ChatMessagePayload,
   type Direction,
   type EmoteKey,
   type PlayerSnapshot,
@@ -20,6 +21,7 @@ import type { EmoteEvent } from "@/components/office-canvas";
 import { OfficeMinimap } from "@/components/office-minimap";
 import { QuestsModal } from "@/components/quests-modal";
 import { QuizModal } from "@/components/quiz-modal";
+import { ShopModal } from "@/components/shop-modal";
 
 const OfficeCanvas = dynamic(
   () => import("@/components/office-canvas").then((m) => m.OfficeCanvas),
@@ -42,7 +44,7 @@ interface OfficeClientProps {
   initialRoomId: string;
 }
 
-type ActiveModal = "avatar" | "quests" | "quiz" | "leaderboard" | null;
+type ActiveModal = "avatar" | "quests" | "quiz" | "leaderboard" | "shop" | null;
 
 const STATUS_DOT: Record<PlayerStatus, string> = {
   available: "bg-emerald-400",
@@ -62,6 +64,7 @@ const EMOTE_OPTIONS: Array<{ key: EmoteKey; icon: string; label: string }> = [
 export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
   const [roomId, setRoomId] = useState(initialRoomId);
   const [roomName, setRoomName] = useState("Kantor Utama");
+  const [rooms, setRooms] = useState<Array<{ id: string; slug: string; name: string }>>([]);
   const [roomData, setRoomData] = useState<RoomData | null>(null);
   const [players, setPlayers] = useState<PlayerSnapshot[]>([]);
   const [status, setStatus] = useState<PlayerStatus>("available");
@@ -69,12 +72,23 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
   const [coins, setCoins] = useState<number>(0);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [showParticipants, setShowParticipants] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessagePayload[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [unreadChat, setUnreadChat] = useState(0);
   const [showMinimap, setShowMinimap] = useState(false);
   const [showEmotes, setShowEmotes] = useState(false);
   const [latestEmote, setLatestEmote] = useState<EmoteEvent | null>(null);
   const [zoom, setZoom] = useState(1.25);
   const [banner, setBanner] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const showChatRef = useRef(showChat);
+  useEffect(() => {
+    showChatRef.current = showChat;
+    if (showChat) setUnreadChat(0);
+  }, [showChat]);
 
   const socketRef = useRef<Socket | null>(null);
   const seqRef = useRef(0);
@@ -97,6 +111,12 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { avatar?: AvatarConfigInput } | null) => {
         if (d?.avatar) setAvatar(d.avatar);
+      })
+      .catch(() => {});
+    void fetch("/api/rooms")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { rooms?: Array<{ id: string; slug: string; name: string }> } | null) => {
+        if (d?.rooms) setRooms(d.rooms);
       })
       .catch(() => {});
   }, [refreshCoins]);
@@ -234,6 +254,17 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
         },
       );
 
+      socket.on("chat:message", (msg: ChatMessagePayload) => {
+        setChatMessages((prev) => [...prev.slice(-99), msg]);
+        if (!showChatRef.current) {
+          setUnreadChat((n) => n + 1);
+        }
+      });
+
+      socket.on("chat:error", (payload: { message: string }) => {
+        setChatError(payload.message);
+      });
+
       socket.on("session:replaced", (payload: { reason: string }) => {
         setBanner(payload.reason);
       });
@@ -288,6 +319,15 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
     setShowEmotes(false);
   };
 
+  const handleSendChat = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!trimmed) return;
+    setChatError(null);
+    socketRef.current?.emit("chat:send", { text: trimmed });
+    setChatInput("");
+  };
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#d8f2db] text-slate-100 select-none">
       {/* Peta Layar Penuh */}
@@ -312,9 +352,27 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
       <div className="pointer-events-auto fixed top-4 left-4 z-20 flex items-center gap-3 rounded-2xl border border-slate-700/70 bg-slate-900/90 px-4 py-2 shadow-xl backdrop-blur-md">
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-          <span className="text-sm font-bold tracking-tight text-white">
-            {roomName}
-          </span>
+          {rooms.length > 1 ? (
+            <select
+              aria-label="Pilih ruangan"
+              value={rooms.find((r) => r.slug === roomId || r.id === roomId)?.slug ?? roomId}
+              onChange={(e) => {
+                setChatMessages([]);
+                setRoomId(e.target.value);
+              }}
+              className="bg-transparent text-sm font-bold tracking-tight text-white focus:outline-none"
+            >
+              {rooms.map((r) => (
+                <option key={r.id} value={r.slug} className="bg-slate-900">
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-sm font-bold tracking-tight text-white">
+              {roomName}
+            </span>
+          )}
         </div>
         <span className="h-4 w-px bg-slate-700" />
         <span className="text-xs font-semibold text-amber-300">
@@ -442,6 +500,60 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
         </aside>
       ) : null}
 
+      {/* Floating Chat Drawer */}
+      {showChat ? (
+        <aside className="fixed right-4 bottom-20 z-20 flex h-80 w-80 flex-col rounded-2xl border border-slate-700/80 bg-slate-900/95 p-3 shadow-2xl backdrop-blur-md">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+              Obrolan · {roomName}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowChat(false)}
+              className="rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              Tutup
+            </button>
+          </div>
+          <div className="mt-2 flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
+            {chatMessages.length === 0 ? (
+              <p className="text-slate-500">Belum ada pesan di ruangan ini.</p>
+            ) : (
+              chatMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5"
+                >
+                  <span className="font-semibold text-emerald-400">
+                    {msg.userId === user.id ? "Kamu" : msg.displayName}:{" "}
+                  </span>
+                  <span className="break-words text-slate-200">{msg.text}</span>
+                </div>
+              ))
+            )}
+          </div>
+          {chatError ? (
+            <p className="mt-1 text-[11px] text-rose-300">{chatError}</p>
+          ) : null}
+          <form onSubmit={handleSendChat} className="mt-2 flex gap-1.5">
+            <input
+              type="text"
+              maxLength={500}
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Tulis pesan..."
+              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              Kirim
+            </button>
+          </form>
+        </aside>
+      ) : null}
+
       {/* Popover Pilihan Reaksi Emote */}
       {showEmotes ? (
         <div className="fixed bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-slate-700/80 bg-slate-900/95 px-3 py-2 shadow-2xl backdrop-blur-md">
@@ -520,6 +632,22 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
         >
           Reaksi
         </button>
+        <button
+          type="button"
+          onClick={() => setShowChat((v) => !v)}
+          className={`relative rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+            showChat
+              ? "bg-slate-700 text-white"
+              : "text-slate-200 hover:bg-slate-800 hover:text-white"
+          }`}
+        >
+          Chat
+          {unreadChat > 0 ? (
+            <span className="ml-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              {unreadChat}
+            </span>
+          ) : null}
+        </button>
 
         <span className="h-5 w-px bg-slate-700" />
 
@@ -529,6 +657,13 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
           className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white"
         >
           Avatar
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveModal("shop")}
+          className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-slate-800 hover:text-amber-200"
+        >
+          Toko
         </button>
         <button
           type="button"
@@ -608,6 +743,13 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
 
       {activeModal === "leaderboard" ? (
         <LeaderboardModal onClose={() => setActiveModal(null)} />
+      ) : null}
+
+      {activeModal === "shop" ? (
+        <ShopModal
+          onClose={() => setActiveModal(null)}
+          onPurchased={() => void refreshCoins()}
+        />
       ) : null}
     </div>
   );

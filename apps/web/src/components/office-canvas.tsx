@@ -371,6 +371,32 @@ export function OfficeCanvas({
         this.objectHighlight = this.add.graphics().setDepth(4);
         this.clickMarker = this.add.graphics().setDepth(4).setVisible(false);
 
+        // Gambar portal antar ruangan dengan cincin ungu menyala + label
+        if (roomData.portals.length > 0) {
+          const pg = this.add.graphics().setDepth(3);
+          for (const portal of roomData.portals) {
+            const px = portal.x * TILE_SIZE + TILE_SIZE / 2;
+            const py = portal.y * TILE_SIZE + TILE_SIZE / 2;
+            pg.fillStyle(0x7c3aed, 0.35);
+            pg.fillCircle(px, py, 16);
+            pg.lineStyle(2, 0xa78bfa, 0.95);
+            pg.strokeCircle(px, py, 12);
+            pg.fillStyle(0xc4b5fd, 0.9);
+            pg.fillCircle(px, py, 5);
+            this.add
+              .text(px, py - 20, "Portal Ruangan", {
+                fontFamily: "system-ui, -apple-system, sans-serif",
+                fontSize: "10px",
+                fontStyle: "600",
+                color: "#ede9fe",
+                backgroundColor: "rgba(76, 29, 149, 0.85)",
+                padding: { x: 5, y: 2 },
+              })
+              .setOrigin(0.5)
+              .setDepth(4);
+          }
+        }
+
         this.cameras.main.setBounds(0, 0, worldW, worldH);
         this.cameras.main.setZoom(zoomRef.current);
 
