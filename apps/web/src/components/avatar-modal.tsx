@@ -158,6 +158,8 @@ export function AvatarModal({
               <option value="top-2">Biru</option>
               <option value="top-3">Kuning</option>
               <option value="top-4">Merah Muda</option>
+              <option value="top-5">Jas Kantor Eksekutif (Toko)</option>
+              <option value="top-6">Hoodie Zamrud Studio (Toko)</option>
             </select>
           </label>
 
@@ -196,6 +198,8 @@ export function AvatarModal({
               <option value="glasses">Kacamata</option>
               <option value="hat">Topi</option>
               <option value="headset">Headset</option>
+              <option value="scarf">Syal Merah Hangat (Toko)</option>
+              <option value="crown">Mahkota Emas (Toko)</option>
             </select>
           </label>
         </div>

@@ -51,6 +51,29 @@ export async function PUT(request: NextRequest) {
     );
   }
 
+  // Cek kepemilikan item berbayar toko jika dipilih
+  const selectedKeys = [parsed.data.top, parsed.data.accessory].filter(
+    (k) => k === "top-5" || k === "top-6" || k === "crown" || k === "scarf",
+  );
+  if (selectedKeys.length > 0) {
+    const owned = await prisma.userItem.findMany({
+      where: {
+        userId: auth.user.id,
+        item: { assetKey: { in: selectedKeys } },
+      },
+      include: { item: { select: { assetKey: true } } },
+    });
+    const ownedKeys = new Set(owned.map((o) => o.item.assetKey));
+    for (const key of selectedKeys) {
+      if (!ownedKeys.has(key)) {
+        return NextResponse.json(
+          { error: "Item premium belum dibeli di Toko" },
+          { status: 403 },
+        );
+      }
+    }
+  }
+
   const saved = await prisma.avatarConfig.upsert({
     where: { userId: auth.user.id },
     update: {

@@ -33,6 +33,8 @@ const TOP_PALETTE: Record<
   "top-2": { base: "#3b82f6", shade: "#2563eb" },
   "top-3": { base: "#f59e0b", shade: "#d97706" },
   "top-4": { base: "#ec4899", shade: "#db2777" },
+  "top-5": { base: "#1e293b", shade: "#0f172a" }, // Jas Kantor (Toko)
+  "top-6": { base: "#0d9488", shade: "#0f766e" }, // Hoodie Zamrud (Toko)
 };
 
 const BOTTOM_PALETTE: Record<
@@ -223,6 +225,21 @@ export function drawLayeredAvatarFrame(
     ctx.fillRect(8, 6, 2, 4);
     ctx.fillRect(22, 6, 2, 4);
     ctx.fillRect(10, 3, 12, 1);
+  } else if (avatar.accessory === "crown") {
+    ctx.fillStyle = OUTLINE;
+    ctx.fillRect(9, 0, 14, 4);
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(10, 1, 12, 3);
+    ctx.fillRect(10, 0, 2, 2);
+    ctx.fillRect(15, 0, 2, 2);
+    ctx.fillRect(20, 0, 2, 2);
+    ctx.fillStyle = "#ef4444";
+    ctx.fillRect(15, 2, 2, 1);
+  } else if (avatar.accessory === "scarf") {
+    ctx.fillStyle = "#dc2626";
+    ctx.fillRect(9, 14, 14, 3);
+    ctx.fillStyle = "#f87171";
+    ctx.fillRect(18, 16, 3, 5);
   }
 
   ctx.restore();
