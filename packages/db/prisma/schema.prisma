@@ -1,0 +1,307 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  MEMBER
+  ADMIN
+}
+
+enum InviteType {
+  INVITE
+  PASSWORD_RESET
+}
+
+enum ItemSlot {
+  BODY
+  HAIR
+  TOP
+  BOTTOM
+  ACCESSORY
+}
+
+enum RoomVersionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CoinSource {
+  QUEST
+  MINI_GAME
+  ADMIN_ADJUSTMENT
+  SHOP_PURCHASE
+}
+
+enum QuestType {
+  AUTO
+  MANUAL
+}
+
+enum QuestPeriod {
+  ONCE
+  DAILY
+  WEEKLY
+}
+
+enum QuestProgressStatus {
+  IN_PROGRESS
+  COMPLETED
+  CLAIMED
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum MeetingStatus {
+  ACTIVE
+  ENDED
+}
+
+enum ParticipantLobbyStatus {
+  WAITING
+  ADMITTED
+  REJECTED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  displayName  String
+  role         UserRole @default(MEMBER)
+  isActive     Boolean  @default(true)
+  lastRoomId   String?
+  lastX        Int?
+  lastY        Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  invites             Invite[]
+  avatarConfig        AvatarConfig?
+  userItems           UserItem[]
+  coinTransactions    CoinTransaction[]
+  questProgresses     QuestProgress[]
+  reviewedSubmissions QuestSubmission[] @relation("SubmissionReviewer")
+  gameSessions        GameSession[]
+  hostedMeetings      Meeting[]         @relation("MeetingHost")
+  meetingParticipants MeetingParticipant[]
+  auditLogs           AuditLog[]        @relation("AuditActor")
+  createdRoomVersions RoomVersion[]
+}
+
+model Invite {
+  id        String     @id @default(cuid())
+  userId    String
+  tokenHash String     @unique
+  type      InviteType
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AvatarConfig {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  body      String
+  hair      String
+  top       String
+  bottom    String
+  accessory String?
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Item {
+  id        String   @id @default(cuid())
+  slot      ItemSlot
+  name      String
+  price     Int
+  assetKey  String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  userItems UserItem[]
+}
+
+model UserItem {
+  id        String   @id @default(cuid())
+  userId    String
+  itemId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+}
+
+model Room {
+  id                 String   @id @default(cuid())
+  slug               String   @unique
+  name               String
+  isLobby            Boolean  @default(false)
+  publishedVersionId String?  @unique
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  versions         RoomVersion[] @relation("RoomVersions")
+  publishedVersion RoomVersion?  @relation("PublishedRoomVersion", fields: [publishedVersionId], references: [id])
+}
+
+model RoomVersion {
+  id        String            @id @default(cuid())
+  roomId    String
+  version   Int
+  data      Json
+  status    RoomVersionStatus @default(DRAFT)
+  createdBy String
+  createdAt DateTime          @default(now())
+
+  room        Room   @relation("RoomVersions", fields: [roomId], references: [id], onDelete: Cascade)
+  publishedIn Room?  @relation("PublishedRoomVersion")
+  author      User   @relation(fields: [createdBy], references: [id])
+
+  @@unique([roomId, version])
+}
+
+model CoinTransaction {
+  id             String     @id @default(cuid())
+  userId         String
+  amount         Int
+  source         CoinSource
+  refId          String?
+  idempotencyKey String     @unique
+  createdAt      DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model Quest {
+  id        String      @id @default(cuid())
+  title     String
+  description String
+  type      QuestType
+  eventKey  String?
+  target    Int         @default(1)
+  reward    Int
+  period    QuestPeriod
+  isActive  Boolean     @default(true)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  progresses QuestProgress[]
+}
+
+model QuestProgress {
+  id        String              @id @default(cuid())
+  userId    String
+  questId   String
+  periodKey String
+  progress  Int                 @default(0)
+  status    QuestProgressStatus @default(IN_PROGRESS)
+  claimedAt DateTime?
+  updatedAt DateTime            @updatedAt
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  quest       Quest             @relation(fields: [questId], references: [id], onDelete: Cascade)
+  submissions QuestSubmission[]
+
+  @@unique([userId, questId, periodKey])
+}
+
+model QuestSubmission {
+  id         String           @id @default(cuid())
+  progressId String
+  note       String
+  status     SubmissionStatus @default(PENDING)
+  reviewerId String?
+  reason     String?
+  createdAt  DateTime         @default(now())
+  reviewedAt DateTime?
+
+  progress QuestProgress @relation(fields: [progressId], references: [id], onDelete: Cascade)
+  reviewer User?         @relation("SubmissionReviewer", fields: [reviewerId], references: [id])
+
+  @@index([status])
+}
+
+model Question {
+  id           String   @id @default(cuid())
+  prompt       String
+  options      Json
+  correctIndex Int
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model GameSession {
+  id        String    @id @default(cuid())
+  userId    String
+  gameType  String
+  state     Json
+  score     Int       @default(0)
+  isWin     Boolean   @default(false)
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, gameType, startedAt])
+}
+
+model Meeting {
+  id        String        @id @default(cuid())
+  code      String        @unique
+  hostId    String
+  status    MeetingStatus @default(ACTIVE)
+  createdAt DateTime      @default(now())
+  endedAt   DateTime?
+
+  host         User                 @relation("MeetingHost", fields: [hostId], references: [id])
+  participants MeetingParticipant[]
+}
+
+model MeetingParticipant {
+  id          String                 @id @default(cuid())
+  meetingId   String
+  userId      String?
+  guestName   String?
+  lobbyStatus ParticipantLobbyStatus @default(WAITING)
+  joinedAt    DateTime               @default(now())
+  leftAt      DateTime?
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id])
+
+  @@index([meetingId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String
+  action    String
+  target    String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  actor User @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([createdAt])
+}
