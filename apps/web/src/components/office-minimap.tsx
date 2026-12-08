@@ -7,6 +7,8 @@ interface OfficeMinimapProps {
   roomData: RoomData;
   players: PlayerSnapshot[];
   selfUserId: string;
+  proximityRadius?: number;
+  nearbyUserIds?: string[];
   onClose: () => void;
 }
 
@@ -16,6 +18,8 @@ export function OfficeMinimap({
   roomData,
   players,
   selfUserId,
+  proximityRadius = 3,
+  nearbyUserIds = [],
   onClose,
 }: OfficeMinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -54,29 +58,44 @@ export function OfficeMinimap({
       }
     }
 
+    const self = players.find((p) => p.userId === selfUserId);
+    if (self) {
+      const sx = self.x * SCALE + SCALE / 2;
+      const sy = self.y * SCALE + SCALE / 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, proximityRadius * SCALE, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(16, 185, 129, 0.16)";
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+      ctx.stroke();
+    }
+
     for (const p of players) {
       const px = p.x * SCALE + SCALE / 2;
       const py = p.y * SCALE + SCALE / 2;
+      const isSelf = p.userId === selfUserId;
+      const isHearing = nearbyUserIds.includes(p.userId);
       ctx.beginPath();
-      ctx.arc(px, py, p.userId === selfUserId ? 4 : 3, 0, Math.PI * 2);
-      ctx.fillStyle = p.userId === selfUserId ? "#10b981" : "#f59e0b";
+      ctx.arc(px, py, isSelf ? 4 : isHearing ? 3.5 : 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = isSelf ? "#10b981" : isHearing ? "#38bdf8" : "#f59e0b";
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#0f172a";
       ctx.stroke();
     }
-  }, [roomData, players, selfUserId]);
+  }, [roomData, players, selfUserId, proximityRadius, nearbyUserIds]);
 
   return (
-    <div className="fixed bottom-20 left-4 z-20 rounded-2xl border border-slate-700/80 bg-slate-900/95 p-3 shadow-2xl backdrop-blur-md">
+    <div className="fixed right-16 bottom-20 z-20 rounded-2xl border border-[#E7E9ED] bg-white/95 p-3 text-[#20262E] shadow-lg backdrop-blur-md">
       <div className="mb-2 flex items-center justify-between gap-4">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+        <span className="text-[11px] font-semibold text-[#20262E]">
           Peta Mini
         </span>
         <button
           type="button"
           onClick={onClose}
-          className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-white"
+          className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
         >
           Tutup
         </button>
@@ -85,14 +104,17 @@ export function OfficeMinimap({
         ref={canvasRef}
         width={roomData.size.w * SCALE}
         height={roomData.size.h * SCALE}
-        className="rounded-lg border border-slate-800"
+        className="rounded-lg border border-[#E7E9ED]"
       />
-      <div className="mt-2 flex items-center gap-3 text-[10px] text-slate-400">
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-[#747D89]">
         <span className="flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full bg-emerald-500" /> Kamu
+          <span className="h-2 w-2 rounded-full bg-[#20A46B]" /> Kamu
         </span>
         <span className="flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full bg-amber-400" /> Rekan
+          <span className="h-2 w-2 rounded-full bg-[#4F56DF]" /> Mendengar ({nearbyUserIds.length})
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="h-2 w-2 rounded-full bg-amber-400" /> Lainnya
         </span>
       </div>
     </div>
