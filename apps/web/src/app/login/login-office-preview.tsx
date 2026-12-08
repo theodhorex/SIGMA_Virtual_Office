@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AudioLines, Pause, Play } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AudioLines, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { TILE_SIZE } from "@virtual-office/shared";
 import { RoomMapPreview } from "@/components/room-map-preview";
 import { drawLayeredAvatarFrame } from "@/lib/avatar-sprites";
 import { STUDIO_TEMPLATES } from "@/lib/studio-templates";
 import {
+  OFFICE_PREVIEW_DURATION,
   officePreviewCamera,
   officePreviewPoses,
   officePreviewSubtitle,
@@ -33,14 +34,58 @@ export function LoginOfficePreview() {
   const [playOverride, setPlayOverride] = useState<boolean | null>(null);
   const playing = playOverride ?? !reducedMotion;
   const [subtitle, setSubtitle] = useState(() => officePreviewSubtitle(0));
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [soundError, setSoundError] = useState(false);
   const currentSubtitle = useRef(subtitle);
   const overlay = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const time = useRef(0);
+  const soundtrack = useRef<HTMLAudioElement>(null);
+
+  const reportSoundError = useCallback(() => {
+    setSoundEnabled(false);
+    setSoundError(true);
+  }, []);
+
+  const playSound = useCallback(() => {
+    const audio = soundtrack.current;
+    if (!audio?.paused) return;
+
+    audio.currentTime = time.current % OFFICE_PREVIEW_DURATION;
+    void audio.play().catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        reportSoundError();
+      }
+    });
+  }, [reportSoundError]);
+
+  useEffect(() => {
+    const audio = soundtrack.current;
+    return () => audio?.pause();
+  }, []);
+
+  function toggleSound() {
+    setSoundError(false);
+    if (soundEnabled) {
+      soundtrack.current?.pause();
+    } else {
+      if (soundError) soundtrack.current?.load();
+      setPlayOverride(true);
+      playSound();
+    }
+    setSoundEnabled(!soundEnabled);
+  }
+
+  function togglePlayback() {
+    if (playing) soundtrack.current?.pause();
+    else if (soundEnabled) playSound();
+    setPlayOverride(!playing);
+  }
 
   useEffect(() => {
     const canvas = overlay.current;
     const cameraLayer = stage.current;
+    const audio = soundtrack.current;
     const ctx = canvas?.getContext("2d");
     if (!preview || !canvas || !ctx || !cameraLayer) return;
 
@@ -86,7 +131,10 @@ export function LoginOfficePreview() {
     }
 
     draw(time.current);
-    if (!playing) return;
+    if (!playing) {
+      audio?.pause();
+      return;
+    }
 
     let request = 0;
     let previous: number | undefined;
@@ -95,7 +143,14 @@ export function LoginOfficePreview() {
       if (previous === undefined) previous = now;
       const elapsed = now - previous;
       if (elapsed >= 1000 / 30) {
-        time.current += Math.min(elapsed, 50) / 1000;
+        if (soundEnabled && audio && !audio.paused) {
+          // Use the soundtrack clock to keep the subtitles aligned with the dub.
+          const position = audio.currentTime;
+          const loop = Math.round((time.current - position) / OFFICE_PREVIEW_DURATION);
+          time.current = Math.max(0, loop * OFFICE_PREVIEW_DURATION + position);
+        } else {
+          time.current += Math.min(elapsed, 50) / 1000;
+        }
         draw(time.current);
         previous = now;
       }
@@ -111,8 +166,10 @@ export function LoginOfficePreview() {
     let visible = false;
     function updatePlayback() {
       if (visible && !document.hidden) {
+        if (soundEnabled) playSound();
         if (!request) request = requestAnimationFrame(tick);
       } else {
+        audio?.pause();
         stop();
       }
     }
@@ -128,7 +185,7 @@ export function LoginOfficePreview() {
       document.removeEventListener("visibilitychange", updatePlayback);
       stop();
     };
-  }, [playing]);
+  }, [playing, playSound, soundEnabled]);
 
   if (!preview) return null;
 
@@ -165,17 +222,40 @@ export function LoginOfficePreview() {
                 type="button"
                 aria-controls="office-preview-scene"
                 aria-label={playing ? "Jeda animasi" : "Putar animasi"}
-                onClick={() => setPlayOverride(!playing)}
+                onClick={togglePlayback}
                 className={styles.playback}
               >
                 {playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
               </button>
+              <button
+                type="button"
+                aria-controls="office-preview-audio"
+                aria-label={soundEnabled ? "Matikan suara preview" : "Nyalakan suara preview"}
+                onClick={toggleSound}
+                className={`${styles.playback} ${styles.soundButton}`}
+              >
+                {soundEnabled ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />}
+                <span>Suara</span>
+              </button>
             </div>
+            <audio
+              id="office-preview-audio"
+              ref={soundtrack}
+              src="/audio/office-preview-id.mp3"
+              preload="none"
+              loop
+              onError={reportSoundError}
+            />
           </div>
           <figcaption className={styles.previewNote}>
             <AudioLines size={17} aria-hidden="true" />
             <span>Di kantor, dekati avatar rekan untuk mengobrol lewat audio jarak dekat.</span>
           </figcaption>
+          {soundError && (
+            <p role="status" className={styles.previewSoundError}>
+              Suara preview gagal dimuat. Tekan Suara untuk mencoba lagi.
+            </p>
+          )}
         </figure>
       </div>
     </section>

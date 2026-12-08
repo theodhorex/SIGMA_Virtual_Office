@@ -359,6 +359,19 @@
   background: #17251fe6;
 }
 
+.soundButton {
+  border-radius: 999px;
+  padding-inline: 11px;
+  font-size: .75rem;
+  font-weight: 650;
+}
+
+.previewSoundError {
+  margin-top: 8px;
+  color: #ffe3aa;
+  font-size: .8rem;
+}
+
 .playback:hover {
   background: #3c574b;
 }
