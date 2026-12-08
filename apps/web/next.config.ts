@@ -5,6 +5,7 @@ import type { NextConfig } from "next";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   outputFileTracingRoot: join(__dirname, "../.."),
   transpilePackages: [
     "@virtual-office/shared",
