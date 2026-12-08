@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/theodhorex/SIGMA_Virtual_Office"><img src="https://img.shields.io/badge/STATUS-UNDER%20DEVELOPMENT%20(COMING%20SOON)-F59E0B?style=flat-square&labelColor=555555" alt="Under development - coming soon" /></a>
   <a href="https://github.com/theodhorex/SIGMA_Virtual_Office"><img src="https://img.shields.io/badge/SOURCE-GITHUB-000000?style=flat-square&labelColor=555555&logo=github&logoColor=white" alt="Source on GitHub" /></a>
   <img src="https://img.shields.io/badge/STACK-NEXT.JS%2015%20%2B%20PHASER%203-000000?style=flat-square&labelColor=555555" alt="Next.js 15 and Phaser 3" />
   <img src="https://img.shields.io/badge/MEDIA-LIVEKIT%20SFU-4F56DF?style=flat-square&labelColor=555555" alt="LiveKit SFU" />
@@ -23,6 +24,8 @@
 </p>
 
 ---
+
+> **Note — Under Development (Coming Soon):** This project is actively under development. Features, layouts, and APIs are evolving toward the full release.
 
 Virtual Office is for **remote teams, engineering squads, and communities** that want spontaneous hallway conversations without scheduling a calendar link for every two-minute question.
 
