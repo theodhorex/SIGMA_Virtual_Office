@@ -1,22 +1,22 @@
 import { TILE_SIZE } from "@virtual-office/shared";
 
 /**
- * Palet Pixel Art Office Simulation (selaras dengan referensi Gather Town).
+ * Palet pixel art kantor dan pratinjau Studio.
  */
 const PALETTE = {
-  grassPrimary: "#DFF4DE",
-  grassLight: "#E9F9E8",
-  grassDark: "#7BC586",
-  grassClover: "#5EB372",
-  woodWarm: "#F4E5D2",
-  woodLight: "#F9EDDC",
-  woodSeam: "#E7D2B8",
-  carpetLavender: "#9B98D6",
-  carpetLavenderShade: "#908DCE",
-  carpetLavenderHi: "#ABA8E0",
-  carpetSlate: "#9AA5AC",
-  carpetSlateShade: "#8E99A0",
-  carpetSlateHi: "#A7B2B9",
+  grassPrimary: "#E3ECDF",
+  grassLight: "#EDF4E9",
+  grassDark: "#8CB897",
+  grassClover: "#75A784",
+  woodWarm: "#EEDBC4",
+  woodLight: "#F6E7D3",
+  woodSeam: "#DCC4A9",
+  carpetBlue: "#A4B9C5",
+  carpetBlueShade: "#93A9B7",
+  carpetBlueHi: "#B3C7D0",
+  carpetSlate: "#9CADAC",
+  carpetSlateShade: "#8B9F9F",
+  carpetSlateHi: "#ADBEBA",
   carpetCream: "#ECD7B8",
   carpetCreamShade: "#DFC39C",
   structureTop: "#525B6E",
@@ -357,7 +357,7 @@ export function drawFloorTile(
   const py = y * TILE_SIZE;
 
   if (tileId === 2) {
-    // Padang rumput hijau pastel lembut (#DFF4DE) dengan detail helai rumput & semanggi
+    // Rumput dengan detail helai rumput dan semanggi.
     pxRect(ctx, px, py, TILE_SIZE, TILE_SIZE, PALETTE.grassPrimary);
 
     const hash = (x * 37 + y * 19) % 23;
@@ -376,13 +376,13 @@ export function drawFloorTile(
   }
 
   if (tileId === 3) {
-    // Karpet lavender lembut dengan anyaman diagonal halus
-    pxRect(ctx, px, py, TILE_SIZE, TILE_SIZE, PALETTE.carpetLavender);
+    // Karpet biru kabut dengan tekstur anyaman.
+    pxRect(ctx, px, py, TILE_SIZE, TILE_SIZE, PALETTE.carpetBlue);
     for (let sy = 0; sy < TILE_SIZE; sy += 8) {
       for (let sx = 0; sx < TILE_SIZE; sx += 8) {
         if (((sx + sy) / 8) % 2 === 0) {
-          pxRect(ctx, px + sx, py + sy, 4, 4, PALETTE.carpetLavenderShade);
-          pxRect(ctx, px + sx + 1, py + sy + 1, 2, 2, PALETTE.carpetLavenderHi);
+          pxRect(ctx, px + sx, py + sy, 4, 4, PALETTE.carpetBlueShade);
+          pxRect(ctx, px + sx + 1, py + sy + 1, 2, 2, PALETTE.carpetBlueHi);
         }
       }
     }
@@ -390,7 +390,7 @@ export function drawFloorTile(
   }
 
   if (tileId === 4) {
-    // Keramik putih-lavender bersih bermotif bunga/berlian halus ala Gather
+    // Keramik putih dengan motif berlian halus.
     pxRect(ctx, px, py, TILE_SIZE, TILE_SIZE, "#F3F4FA");
     pxRect(ctx, px, py + TILE_SIZE - 0.5, TILE_SIZE, 0.5, "#E2E6F2");
     pxRect(ctx, px + TILE_SIZE - 0.5, py, 0.5, TILE_SIZE, "#E2E6F2");
@@ -438,7 +438,7 @@ export function drawFloorTile(
     return;
   }
 
-  // Default (1): Parket kayu krem hangat bergantian ala Gather
+  // Parket kayu krem dengan sambungan papan berselang-seling.
   pxRect(ctx, px, py, TILE_SIZE, TILE_SIZE, (x + y) % 2 === 0 ? PALETTE.woodWarm : PALETTE.woodLight);
   for (let row = 0; row < 4; row++) {
     pxRect(ctx, px, py + row * 8 + 7.5, TILE_SIZE, 0.5, PALETTE.woodSeam);
@@ -1185,7 +1185,7 @@ export function drawOfficeObject(
     case "arcade_console": {
       pxRect(ctx, 4, 35, 24, 4, PALETTE.shadow);
       pixelBox(ctx, 4, 4, 24, 32, PALETTE.outline, "#7E78C9");
-      pxRect(ctx, 5.5, 5.5, 21, 29, PALETTE.carpetLavender);
+      pxRect(ctx, 5.5, 5.5, 21, 29, "#9B98D6");
       pixelBox(ctx, 7.5, 8.5, 17, 13, PALETTE.outline, type === "quiz_machine" ? PALETTE.plantGreen : "#38BDF8");
       pxRect(ctx, 9.5, 10.5, 7, 2, "#FFFFFF");
       // Joystick & tombol
