@@ -1,1 +1,53 @@
 @import "tailwindcss";
+
+:root {
+  --vo-bg: #f7f8fa;
+  --vo-surface: #ffffff;
+  --vo-surface-secondary: #f1f3f5;
+  --vo-text: #20262e;
+  --vo-text-secondary: #747d89;
+  --vo-text-muted: #9aa2ac;
+  --vo-border: #e7e9ed;
+  --vo-primary: #4f56df;
+  --vo-primary-hover: #4148c6;
+  --vo-success: #20a46b;
+  --vo-danger: #e25c65;
+  --vo-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@layer base {
+  body {
+    background-color: var(--vo-bg);
+    color: var(--vo-text);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Scrollbar tipis dan bersih untuk sidebar dan panel */
+.vo-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.vo-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.vo-scroll::-webkit-scrollbar-thumb {
+  background: #d5d9e0;
+  border-radius: 9999px;
+}
+
+.vo-scroll::-webkit-scrollbar-thumb:hover {
+  background: #b9c0ca;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
