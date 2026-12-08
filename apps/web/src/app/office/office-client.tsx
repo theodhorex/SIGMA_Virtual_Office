@@ -2,28 +2,114 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import {
+  Armchair,
+  Award,
+  Building2,
+  Calendar,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Coins,
+  Compass,
+  Crosshair,
+  Eye,
+  Gamepad2,
+  Ghost,
+  Hammer,
+  Hand,
+  Home,
+  LayoutGrid,
+  Link2,
+  Lock,
+  LogOut,
+  Map as MapIcon,
+  Megaphone,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Minimize2,
+  Minus,
+  MoreHorizontal,
+  Music,
+  Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PenTool,
+  Plus,
+  Search,
+  Shield,
+  ShoppingBag,
+  Smile,
+  Sparkles,
+  Unlock,
+  UserCheck,
+  UserPlus,
+  Users,
+  Video,
+  VideoOff,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import {
+  evaluateProximityConnection,
+  findPrivateZoneAt,
+  findTeamZoneAt,
+  isSpotlightTile,
+} from "@virtual-office/domain";
+import { OfficeMediaController } from "@/lib/office-media";
+import {
   DEFAULT_AVATAR_CONFIG,
+  type AppStatus,
   type AvatarConfigInput,
+  type BackgroundMusicTrack,
   type ChatMessagePayload,
+  type ChatScope,
   type Direction,
   type EmoteKey,
   type PlayerSnapshot,
   type PlayerStatus,
   type RoomData,
+  type SocialRequestType,
+  type ThemePreference,
+  type ViewMode,
 } from "@virtual-office/shared";
 import { AvatarModal } from "@/components/avatar-modal";
+import { CalendarIntegrationsModal } from "@/components/calendar-integrations-modal";
+import { CommandPalette } from "@/components/command-palette";
+import { DeskProfileModal } from "@/components/desk-profile-modal";
+import {
+  InteractiveObjectsModal,
+  type InteractiveObjectKind,
+} from "@/components/interactive-objects-modal";
 import { LeaderboardModal } from "@/components/leaderboard-modal";
 import { MiniAvatar } from "@/components/mini-avatar";
-import type { EmoteEvent } from "@/components/office-canvas";
+import type {
+  ConfettiEvent,
+  DeskOverlayInfo,
+  EmoteEvent,
+  OfficeCanvasProps,
+  ProximityBubbleEvent,
+} from "@/components/office-canvas";
 import { OfficeMinimap } from "@/components/office-minimap";
 import { QuestsModal } from "@/components/quests-modal";
 import { QuizModal } from "@/components/quiz-modal";
+import { RichChatDrawer } from "@/components/rich-chat-drawer";
 import { ShopModal } from "@/components/shop-modal";
+import {
+  playChimeSound,
+  playClapSound,
+  playConfettiSound,
+  startBackgroundMusic,
+  stopBackgroundMusic,
+} from "@/lib/sound-fx";
 
-const OfficeCanvas = dynamic(
+const OfficeCanvas = dynamic<OfficeCanvasProps>(
   () => import("@/components/office-canvas").then((m) => m.OfficeCanvas),
   {
     ssr: false,
@@ -39,60 +125,206 @@ interface OfficeClientProps {
   user: {
     id: string;
     displayName: string;
-    role: "MEMBER" | "ADMIN";
+    role: "MEMBER" | "ADMIN" | "MAPMAKER" | "MODERATOR";
   };
   initialRoomId: string;
 }
 
-type ActiveModal = "avatar" | "quests" | "quiz" | "leaderboard" | "shop" | null;
+type ActiveModal =
+  | "avatar"
+  | "quests"
+  | "quiz"
+  | "leaderboard"
+  | "shop"
+  | "profile"
+  | "desk"
+  | "notes"
+  | "calendar"
+  | "whiteboard"
+  | "board_game"
+  | "info_board"
+  | "custom_embed"
+  | null;
+
+interface IncomingSocialRequest {
+  id: string;
+  fromUserId: string;
+  fromDisplayName: string;
+  fromRoomId: string;
+  fromX: number;
+  fromY: number;
+  type: SocialRequestType;
+  note?: string;
+}
 
 const STATUS_DOT: Record<PlayerStatus, string> = {
   available: "bg-emerald-400",
   busy: "bg-rose-500",
+  in_focus: "bg-indigo-400",
+  dnd: "bg-red-600",
   away: "bg-amber-400",
   in_meeting: "bg-purple-400",
 };
 
-const EMOTE_OPTIONS: Array<{ key: EmoteKey; icon: string; label: string }> = [
+const DEFAULT_EMOTES: Array<{ key: EmoteKey; icon: string; label: string }> = [
   { key: "wave", icon: "👋", label: "Sapa" },
   { key: "fire", icon: "🔥", label: "Semangat" },
   { key: "coffee", icon: "☕", label: "Ngopi" },
   { key: "party", icon: "🎉", label: "Keren" },
   { key: "idea", icon: "💡", label: "Ide" },
+  { key: "clap", icon: "👏", label: "Tepuk" },
+  { key: "heart", icon: "❤️", label: "Suka" },
+  { key: "thumbsup", icon: "👍", label: "Setuju" },
+  { key: "laugh", icon: "😂", label: "Ketawa" },
 ];
 
 export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
+  const router = useRouter();
   const [roomId, setRoomId] = useState(initialRoomId);
+  const [activeRoomDbId, setActiveRoomDbId] = useState(initialRoomId);
   const [roomName, setRoomName] = useState("Kantor Utama");
   const [rooms, setRooms] = useState<Array<{ id: string; slug: string; name: string }>>([]);
   const [roomData, setRoomData] = useState<RoomData | null>(null);
   const [players, setPlayers] = useState<PlayerSnapshot[]>([]);
+  const [serverCorrection, setServerCorrection] = useState<{
+    x: number;
+    y: number;
+    seq: number;
+  } | null>(null);
+
+  // Status & Profil
   const [status, setStatus] = useState<PlayerStatus>("available");
   const [avatar, setAvatar] = useState<AvatarConfigInput>(DEFAULT_AVATAR_CONFIG);
   const [coins, setCoins] = useState<number>(0);
+  const [theme, setTheme] = useState<ThemePreference>("dark");
+  const [appStatus, setAppStatus] = useState<AppStatus>("none");
+  const [spotifyTrack, setSpotifyTrack] = useState<string | null>(null);
+  const [smartSuggestion, setSmartSuggestion] = useState<string | null>(null);
+  const [upcomingReminder, setUpcomingReminder] = useState<{
+    id: string;
+    title: string;
+    roomId?: string | null;
+    meetingCode?: string | null;
+  } | null>(null);
+
+  // Mekanik Dunia & Sosial
+  const [viewMode, setViewMode] = useState<ViewMode>("auto");
+  const [miniMode, setMiniMode] = useState(false);
+  const [officeCallView, setOfficeCallView] = useState<"office" | "meeting">("office");
+  const [ghostMode, setGhostMode] = useState(false);
+  const [goKart, setGoKart] = useState(false);
+  const [dancing, setDancing] = useState(false);
+  const [handRaised, setHandRaised] = useState(false);
+  const [followUserId, setFollowUserId] = useState<string | null>(null);
+  const [walkToTarget, setWalkToTarget] = useState<{ x: number; y: number; seq: number } | null>(
+    null,
+  );
+  const [locateTarget, setLocateTarget] = useState<{ x: number; y: number; seq: number } | null>(
+    null,
+  );
+  const [snapToSelfSeq, setSnapToSelfSeq] = useState(0);
+  const [photoSeq, setPhotoSeq] = useState(0);
+
+  // Audio, Proximity & Spotlight
+  const [quietMode, setQuietMode] = useState(false);
+  const [autoListen, setAutoListen] = useState(true);
+  const [listeningIn, setListeningIn] = useState(false);
+  const [smartStatusEnabled, setSmartStatusEnabled] = useState(true);
+  const smartStatusEnabledRef = useRef(smartStatusEnabled);
+  smartStatusEnabledRef.current = smartStatusEnabled;
+  const [joinedPrivatePeers, setJoinedPrivatePeers] = useState<Set<string>>(new Set());
+  const [officeSettings, setOfficeSettings] = useState<{
+    guestPolicy: "REQUEST" | "LINK_ONLY" | "CLOSED";
+    teamAreaAllHear: boolean;
+    autoLockDesks: boolean;
+  }>({
+    guestPolicy: "REQUEST",
+    teamAreaAllHear: false,
+    autoLockDesks: false,
+  });
+  const [liveKitActive, setLiveKitActive] = useState(false);
+  const mediaControllerRef = useRef<OfficeMediaController | null>(null);
+  const [mutedConversations, setMutedConversations] = useState<Set<string>>(new Set());
+  const [lockedZones, setLockedZones] = useState<
+    Array<{ zoneId: string; lockedBy: string; admitted: string[] }>
+  >([]);
+  const [spotlightUsers, setSpotlightUsers] = useState<string[]>([]);
+  const [bgMusic, setBgMusic] = useState<BackgroundMusicTrack>("none");
+
+  // UI & Modals
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
-  const [showParticipants, setShowParticipants] = useState(false);
-  const [showChat, setShowChat] = useState(false);
+  const [selectedDeskId, setSelectedDeskId] = useState<string | null>(null);
+  const [embedUrl, setEmbedUrl] = useState<string | undefined>(undefined);
+  const [showSearch, setShowSearch] = useState(false);
+  const [leftPanel, setLeftPanel] = useState<"none" | "space" | "people" | "chat" | "tools">("people");
+  const [peopleSearch, setPeopleSearch] = useState("");
+  const [showStatusMenu, setShowStatusMenu] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [showAnnouncement, setShowAnnouncement] = useState(true);
+  const [nearbyObject, setNearbyObject] = useState<{ id: string; type: string; label: string } | null>(null);
+  const [seatedSeat, setSeatedSeat] = useState<{
+    id: string;
+    type: string;
+    label: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [selectedZoneCard, setSelectedZoneCard] = useState<{
+    id: string;
+    name: string;
+    category: string;
+    description: string;
+    targetX: number;
+    targetY: number;
+  } | null>(null);
+  const [chatScope, setChatScope] = useState<ChatScope>("room");
   const [chatMessages, setChatMessages] = useState<ChatMessagePayload[]>([]);
+  const [proximityLog, setProximityLog] = useState<ChatMessagePayload[]>([]);
   const [chatInput, setChatInput] = useState("");
+  const [quickChatOpen, setQuickChatOpen] = useState(false);
+  const [quickChatInput, setQuickChatInput] = useState("");
   const [chatError, setChatError] = useState<string | null>(null);
   const [unreadChat, setUnreadChat] = useState(0);
   const [showMinimap, setShowMinimap] = useState(false);
   const [showEmotes, setShowEmotes] = useState(false);
+  const [emoteList] = useState(DEFAULT_EMOTES);
   const [latestEmote, setLatestEmote] = useState<EmoteEvent | null>(null);
-  const [zoom, setZoom] = useState(1.25);
+  const [latestConfetti, setLatestConfetti] = useState<ConfettiEvent | null>(null);
+  const [latestBubble, setLatestBubble] = useState<ProximityBubbleEvent | null>(null);
+  const [zoom, setZoom] = useState(1.2);
+  const [micOn, setMicOn] = useState(false);
+  const [camOn, setCamOn] = useState(false);
+  const [creatingMeeting, setCreatingMeeting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const showChatRef = useRef(showChat);
+  // Desk overlays & Social requests
+  const [deskOverlays, setDeskOverlays] = useState<DeskOverlayInfo[]>([]);
+  const [myDeskCoord, setMyDeskCoord] = useState<{ x: number; y: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    player: PlayerSnapshot;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [socialRequests, setSocialRequests] = useState<IncomingSocialRequest[]>([]);
+
+  const connectedPeersRef = useRef<Set<string>>(new Set());
+  const recentWaversRef = useRef<Map<string, number>>(new Map());
+  const showChatRef = useRef(leftPanel === "chat");
   useEffect(() => {
-    showChatRef.current = showChat;
-    if (showChat) setUnreadChat(0);
-  }, [showChat]);
+    const open = leftPanel === "chat";
+    showChatRef.current = open;
+    if (open) setUnreadChat(0);
+  }, [leftPanel]);
 
   const socketRef = useRef<Socket | null>(null);
   const seqRef = useRef(0);
   const emoteCounterRef = useRef(0);
+  const confettiCounterRef = useRef(0);
+  const correctionCounterRef = useRef(0);
+  const walkCounterRef = useRef(0);
+  const locateCounterRef = useRef(0);
 
   const refreshCoins = useCallback(async () => {
     try {
@@ -101,10 +333,46 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
       const data = (await res.json()) as { balance?: number };
       if (typeof data.balance === "number") setCoins(data.balance);
     } catch {
-      // Abaikan error sementara
+      // ignore
     }
   }, []);
 
+  const refreshDesks = useCallback(async (rId: string, rData: RoomData | null) => {
+    try {
+      const res = await fetch(`/api/desks?roomId=${rId}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        desks?: Array<{
+          deskId: string;
+          userId: string;
+          color: string;
+          user: { displayName: string };
+        }>;
+        unreadNotes?: Array<{ deskId: string }>;
+      };
+      const unreadSet = new Set((data.unreadNotes ?? []).map((n) => n.deskId));
+      const overlays: DeskOverlayInfo[] = (data.desks ?? []).map((d) => ({
+        deskId: d.deskId,
+        userId: d.userId,
+        displayName: d.user.displayName,
+        color: d.color,
+        hasUnreadNote: unreadSet.has(d.deskId),
+      }));
+      setDeskOverlays(overlays);
+
+      const mine = (data.desks ?? []).find((d) => d.userId === user.id);
+      if (mine && rData) {
+        const obj = rData.objects.find((o) => o.id === mine.deskId);
+        if (obj) setMyDeskCoord({ x: obj.x, y: obj.y + 1 });
+      } else {
+        setMyDeskCoord(null);
+      }
+    } catch {
+      // ignore
+    }
+  }, [user.id]);
+
+  // Initial load: coins, avatar, profile, rooms, calendar reminders
   useEffect(() => {
     void refreshCoins();
     void fetch("/api/me/avatar")
@@ -113,18 +381,91 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
         if (d?.avatar) setAvatar(d.avatar);
       })
       .catch(() => {});
+    void fetch("/api/me/profile")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            profile?: {
+              themePreference?: ThemePreference;
+              appStatus?: AppStatus;
+              spotifyTrack?: string | null;
+            };
+          } | null,
+        ) => {
+          if (d?.profile?.themePreference) setTheme(d.profile.themePreference);
+          if (d?.profile?.appStatus) setAppStatus(d.profile.appStatus);
+          if (d?.profile?.spotifyTrack) setSpotifyTrack(d.profile.spotifyTrack);
+        },
+      )
+      .catch(() => {});
     void fetch("/api/rooms")
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { rooms?: Array<{ id: string; slug: string; name: string }> } | null) => {
         if (d?.rooms) setRooms(d.rooms);
       })
       .catch(() => {});
+    void fetch("/api/calendar")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            events?: Array<{
+              id: string;
+              title: string;
+              roomId?: string | null;
+              meetingCode?: string | null;
+              startsAt: string;
+              endsAt?: string;
+            }>;
+          } | null,
+        ) => {
+          const now = Date.now();
+          const activeNow = (d?.events ?? []).find((ev) => {
+            const startMs = new Date(ev.startsAt).getTime();
+            const endMs = ev.endsAt ? new Date(ev.endsAt).getTime() : startMs + 60 * 60_000;
+            return now >= startMs && now <= endMs;
+          });
+          if (activeNow && smartStatusEnabledRef.current) {
+            const emoji = /lunch|makan/i.test(activeNow.title)
+              ? "🍱"
+              : /focus|fokus|deep/i.test(activeNow.title)
+                ? "🎯"
+                : "📅";
+            setStatus("busy");
+            socketRef.current?.emit("player:status", {
+              status: "busy",
+              customStatusEmoji: emoji,
+              customStatusText: activeNow.title.slice(0, 40),
+            });
+          }
+          const soon = (d?.events ?? []).find((ev) => {
+            const diff = new Date(ev.startsAt).getTime() - now;
+            return diff > -60_000 && diff <= 10 * 60_000;
+          });
+          if (soon) {
+            setUpcomingReminder(soon);
+            if (/lunch|makan/i.test(soon.title)) setSmartSuggestion("🍱 Lunch");
+            else if (/focus|fokus|deep/i.test(soon.title)) setSmartSuggestion("🎯 Focus time");
+            else setSmartSuggestion("📅 Appointment");
+          }
+        },
+      )
+      .catch(() => {});
   }, [refreshCoins]);
 
+  // Background Music effect
+  useEffect(() => {
+    startBackgroundMusic(bgMusic);
+    return () => stopBackgroundMusic();
+  }, [bgMusic]);
+
+  // Load room data
   useEffect(() => {
     let cancelled = false;
     async function loadRoom() {
       setLoading(true);
+      setPlayers([]);
       try {
         const res = await fetch(`/api/rooms/${roomId}`);
         const data = (await res.json()) as {
@@ -132,8 +473,10 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
           error?: string;
         };
         if (!cancelled && res.ok && data.room) {
+          setActiveRoomDbId(data.room.id);
           setRoomName(data.room.name);
           setRoomData(data.room.data);
+          void refreshDesks(data.room.id, data.room.data);
           socketRef.current?.emit("room:join", { roomId: data.room.id });
         } else if (!cancelled) {
           setBanner(data.error ?? "Gagal memuat ruangan.");
@@ -148,8 +491,9 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
     return () => {
       cancelled = true;
     };
-  }, [roomId]);
+  }, [roomId, refreshDesks]);
 
+  // Connect Socket.IO
   useEffect(() => {
     let active = true;
     async function connectSocket() {
@@ -175,8 +519,35 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
         socket.emit("room:join", { roomId });
       });
 
-      socket.on("room:snapshot", (payload: { players: PlayerSnapshot[] }) => {
-        setPlayers(payload.players);
+      socket.on(
+        "room:snapshot",
+        (payload: {
+          players: PlayerSnapshot[];
+          lockedZones?: Array<{ zoneId: string; lockedBy: string; admitted: string[] }>;
+          spotlightUsers?: string[];
+        }) => {
+          setPlayers(payload.players);
+          if (payload.lockedZones) setLockedZones(payload.lockedZones);
+          if (payload.spotlightUsers) setSpotlightUsers(payload.spotlightUsers);
+          const selfSnap = payload.players.find((p) => p.userId === user.id);
+          if (selfSnap) {
+            correctionCounterRef.current += 1;
+            setServerCorrection({
+              x: selfSnap.x,
+              y: selfSnap.y,
+              seq: correctionCounterRef.current,
+            });
+          }
+        },
+      );
+
+      socket.on("player:correct", (payload: { x: number; y: number }) => {
+        correctionCounterRef.current += 1;
+        setServerCorrection({
+          x: payload.x,
+          y: payload.y,
+          seq: correctionCounterRef.current,
+        });
       });
 
       socket.on("player:joined", (joined: PlayerSnapshot) => {
@@ -198,6 +569,8 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
             x: number;
             y: number;
             direction: Direction;
+            goKart?: boolean;
+            ghostMode?: boolean;
           }>;
         }) => {
           const map = new Map(payload.players.map((p) => [p.userId, p]));
@@ -210,6 +583,8 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
                     x: upd.x,
                     y: upd.y,
                     direction: upd.direction,
+                    goKart: upd.goKart ?? existing.goKart,
+                    ghostMode: upd.ghostMode ?? existing.ghostMode,
                   }
                 : existing;
             }),
@@ -219,15 +594,57 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
 
       socket.on(
         "player:status",
-        (payload: { userId: string; status: PlayerStatus }) => {
+        (payload: {
+          userId: string;
+          status: PlayerStatus;
+          customStatusEmoji?: string | null;
+          customStatusText?: string | null;
+          appStatus?: AppStatus;
+          spotifyTrack?: string | null;
+        }) => {
           setPlayers((prev) =>
             prev.map((p) =>
-              p.userId === payload.userId ? { ...p, status: payload.status } : p,
+              p.userId === payload.userId
+                ? {
+                    ...p,
+                    status: payload.status,
+                    customStatusEmoji:
+                      payload.customStatusEmoji !== undefined
+                        ? payload.customStatusEmoji
+                        : p.customStatusEmoji,
+                    customStatusText:
+                      payload.customStatusText !== undefined
+                        ? payload.customStatusText
+                        : p.customStatusText,
+                    appStatus: payload.appStatus ?? p.appStatus,
+                    spotifyTrack:
+                      payload.spotifyTrack !== undefined
+                        ? payload.spotifyTrack
+                        : p.spotifyTrack,
+                  }
+                : p,
             ),
           );
           if (payload.userId === user.id) {
             setStatus(payload.status);
           }
+        },
+      );
+
+      socket.on(
+        "player:state",
+        (payload: {
+          userId: string;
+          dancing?: boolean;
+          handRaised?: boolean;
+          ghostMode?: boolean;
+          goKart?: boolean;
+        }) => {
+          setPlayers((prev) =>
+            prev.map((p) =>
+              p.userId === payload.userId ? { ...p, ...payload } : p,
+            ),
+          );
         },
       );
 
@@ -242,20 +659,90 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
         },
       );
 
+      socket.on("player:emote", (payload: { userId: string; emote: EmoteKey }) => {
+        emoteCounterRef.current += 1;
+        setLatestEmote({
+          id: emoteCounterRef.current,
+          userId: payload.userId,
+          emote: payload.emote,
+        });
+        if (payload.emote === "wave" && payload.userId !== user.id) {
+          recentWaversRef.current.set(payload.userId, Date.now());
+        }
+      });
+
+      socket.on("player:confetti", (payload: { x: number; y: number }) => {
+        confettiCounterRef.current += 1;
+        setLatestConfetti({
+          id: confettiCounterRef.current,
+          x: payload.x,
+          y: payload.y,
+        });
+        playConfettiSound();
+      });
+
+      socket.on("player:high_five", () => {
+        playClapSound();
+        setBanner("🙌 High Five! Tepuk tangan terdengar!");
+        setTimeout(() => setBanner(null), 2500);
+      });
+
+      socket.on("social:request", (req: IncomingSocialRequest) => {
+        playChimeSound();
+        setSocialRequests((prev) => [...prev.slice(-3), req]);
+      });
+
+      socket.on("social:expired", ({ requestId }: { requestId: string }) => {
+        setSocialRequests((prev) => prev.filter((r) => r.id !== requestId));
+      });
+
       socket.on(
-        "player:emote",
-        (payload: { userId: string; emote: EmoteKey }) => {
-          emoteCounterRef.current += 1;
-          setLatestEmote({
-            id: emoteCounterRef.current,
-            userId: payload.userId,
-            emote: payload.emote,
-          });
+        "social:respond",
+        (resp: {
+          fromUserId: string;
+          fromDisplayName: string;
+          fromX: number;
+          fromY: number;
+          type: string;
+          accepted: boolean;
+        }) => {
+          if (!resp.accepted) {
+            setBanner(`${resp.fromDisplayName} menolak ajakan.`);
+            return;
+          }
+          if (resp.type === "meet_invite") {
+            setBanner(`${resp.fromDisplayName} menerima ajakan Meet! Berjalan ke ruang rapat...`);
+            walkCounterRef.current += 1;
+            setWalkToTarget({ x: 7, y: 4, seq: walkCounterRef.current });
+          } else {
+            setBanner(`${resp.fromDisplayName} menerima ajakan Anda!`);
+          }
         },
       );
 
+      socket.on(
+        "zone:locks",
+        (payload: {
+          lockedZones: Array<{ zoneId: string; lockedBy: string; admitted: string[] }>;
+        }) => {
+          setLockedZones(payload.lockedZones);
+        },
+      );
+
+      socket.on("spotlight:update", (payload: { spotlightUsers: string[] }) => {
+        setSpotlightUsers(payload.spotlightUsers);
+      });
+
+      socket.on("music:set", (payload: { track: BackgroundMusicTrack }) => {
+        setBgMusic(payload.track);
+      });
+
       socket.on("chat:message", (msg: ChatMessagePayload) => {
         setChatMessages((prev) => [...prev.slice(-99), msg]);
+        if (msg.scope === "nearby") {
+          setProximityLog((prev) => [...prev.slice(-9), msg]);
+          setLatestBubble({ id: msg.id, userId: msg.userId, text: msg.text });
+        }
         if (!showChatRef.current) {
           setUnreadChat((n) => n + 1);
         }
@@ -283,31 +770,380 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.id]);
 
-  // Daftar rekan dalam radius kedekatan <= 4 tile (kartu profil melayang di atas)
-  const nearbyPlayers = useMemo(() => {
+  // Proximity & Spotlight & Lock evaluation
+  const { currentZoneId, nearbyPlayers, selfOnSpotlight } = useMemo(() => {
     const self = players.find((p) => p.userId === user.id);
-    if (!self) return [];
-    return players.filter(
-      (p) =>
-        p.userId !== user.id && Math.hypot(p.x - self.x, p.y - self.y) <= 4,
-    );
-  }, [players, user.id]);
+    if (!self || !roomData) {
+      return {
+        currentZoneId: null as string | null,
+        nearbyPlayers: [] as Array<PlayerSnapshot & { volume: number; inPrivateZone: boolean }>,
+        selfOnSpotlight: false,
+      };
+    }
 
-  const handleMove = useCallback((x: number, y: number, direction: Direction) => {
-    seqRef.current += 1;
-    socketRef.current?.emit("player:move", {
-      x,
-      y,
-      direction,
-      seq: seqRef.current,
-    });
+    const selfZone = findPrivateZoneAt(roomData, self.x, self.y);
+    const selfTeamZone = findTeamZoneAt(roomData, self.x, self.y);
+    const selfSpot =
+      spotlightUsers.includes(user.id) || isSpotlightTile(roomData, self.x, self.y);
+    const nextConnected = new Set<string>();
+    const list: Array<PlayerSnapshot & { volume: number; inPrivateZone: boolean }> = [];
+
+    for (const peer of players) {
+      if (peer.userId === user.id) continue;
+      if (mutedConversations.has(peer.userId)) continue;
+      const peerZone = findPrivateZoneAt(roomData, peer.x, peer.y);
+      const peerTeamZone = findTeamZoneAt(roomData, peer.x, peer.y);
+      const peerSpot =
+        spotlightUsers.includes(peer.userId) || isSpotlightTile(roomData, peer.x, peer.y);
+      const lockInfo = peerZone
+        ? lockedZones.find((l) => l.zoneId === peerZone)
+        : undefined;
+      const distance = Math.hypot(peer.x - self.x, peer.y - self.y);
+
+      const result = evaluateProximityConnection({
+        distance,
+        currentlyConnected: connectedPeersRef.current.has(peer.userId),
+        selfStatus: status,
+        peerStatus: peer.status,
+        selfZoneId: selfZone,
+        peerZoneId: peerZone,
+        selfTeamZoneId: selfTeamZone,
+        peerTeamZoneId: peerTeamZone,
+        teamAreaAllHear: officeSettings.teamAreaAllHear,
+        quietMode,
+        classicRadius: true,
+        selfSpotlight: selfSpot,
+        peerSpotlight: peerSpot,
+        zoneLocked: Boolean(lockInfo),
+        admittedToLockedZone: lockInfo?.admitted.includes(user.id) ?? false,
+        privateDeskLocked: officeSettings.autoLockDesks && !joinedPrivatePeers.has(peer.userId),
+        joinedPrivateDesk: joinedPrivatePeers.has(peer.userId),
+      });
+
+      if (result.connected) {
+        nextConnected.add(peer.userId);
+        list.push({
+          ...peer,
+          volume: result.volume,
+          inPrivateZone: selfZone !== null && selfZone === peerZone,
+        });
+      }
+    }
+
+    if (list.length > 0 && connectedPeersRef.current.size === 0 && !autoListen && !listeningIn) {
+      playChimeSound();
+    }
+
+    connectedPeersRef.current = nextConnected;
+    return { currentZoneId: selfZone, nearbyPlayers: list, selfOnSpotlight: selfSpot };
+  }, [
+    players,
+    roomData,
+    status,
+    user.id,
+    quietMode,
+    spotlightUsers,
+    lockedZones,
+    mutedConversations,
+    autoListen,
+    listeningIn,
+    officeSettings.teamAreaAllHear,
+    officeSettings.autoLockDesks,
+    joinedPrivatePeers,
+  ]);
+
+  useEffect(() => {
+    void fetch("/api/office/settings")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { settings?: typeof officeSettings } | null) => {
+        if (data?.settings) {
+          setOfficeSettings(data.settings);
+        }
+      })
+      .catch(() => {});
   }, []);
 
-  const handleInteract = useCallback((objectType: string) => {
+  const updateOfficeSettings = async (patch: Partial<typeof officeSettings>) => {
+    setOfficeSettings((prev) => ({ ...prev, ...patch }));
+    const res = await fetch("/api/office/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).catch(() => null);
+    if (res?.ok) {
+      const data = (await res.json()) as { settings?: typeof officeSettings };
+      if (data.settings) setOfficeSettings(data.settings);
+    }
+  };
+
+  // Sinkronisasi LiveKit untuk panggilan proximity di kantor
+  useEffect(() => {
+    if (!mediaControllerRef.current) {
+      mediaControllerRef.current = new OfficeMediaController();
+    }
+    const controller = mediaControllerRef.current;
+    const shouldConnect = micOn || camOn || nearbyPlayers.length > 0;
+    if (!shouldConnect) {
+      setLiveKitActive(false);
+      void controller.disconnect();
+      return;
+    }
+
+    let cancelled = false;
+    const self = players.find((p) => p.userId === user.id);
+    void fetch("/api/media-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        roomId,
+        zoneId: currentZoneId,
+        x: self?.x,
+        y: self?.y,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        async (
+          data: {
+            roomName?: string;
+            token?: string | null;
+            liveKitConfigured?: boolean;
+            liveKitUrl?: string | null;
+          } | null,
+        ) => {
+          if (cancelled || !data?.roomName) return;
+          const ok = await controller.ensureConnected({
+            roomName: data.roomName,
+            token: data.token ?? null,
+            liveKitUrl: data.liveKitUrl ?? null,
+            liveKitConfigured: Boolean(data.liveKitConfigured),
+          });
+          if (cancelled) return;
+          setLiveKitActive(ok);
+          if (ok) {
+            await controller.setLocalPublishState(micOn, camOn);
+            controller.syncProximitySubscriptions(
+              nearbyPlayers.map((p) => ({ userId: p.userId, volume: p.volume })),
+            );
+          }
+        },
+      )
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [micOn, camOn, roomId, currentZoneId, nearbyPlayers, players, user.id]);
+
+  useEffect(() => {
+    return () => {
+      void mediaControllerRef.current?.disconnect();
+    };
+  }, []);
+
+  const handleToggleMedia = useCallback(
+    async (kind: "mic" | "cam" | "both") => {
+      const targetOn = kind === "both" ? !(micOn && camOn) : kind === "mic" ? !micOn : !camOn;
+      if (targetOn) {
+        const self = players.find((p) => p.userId === user.id);
+        await fetch("/api/media-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            roomId,
+            zoneId: currentZoneId,
+            x: self?.x,
+            y: self?.y,
+          }),
+        }).catch(() => {});
+      }
+      if (kind === "both") {
+        setMicOn(targetOn);
+        setCamOn(targetOn);
+      } else if (kind === "mic") {
+        setMicOn(targetOn);
+      } else {
+        setCamOn(targetOn);
+      }
+    },
+    [micOn, camOn, players, user.id, roomId, currentZoneId],
+  );
+
+  // Global keyboard shortcuts (Ctrl/Cmd + L/D/G/K/M/Shift+D, `/`, `1-9`)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        void handleToggleMedia("both");
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        setSnapToSelfSeq((s) => s + 1);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        if (myDeskCoord) {
+          walkCounterRef.current += 1;
+          setWalkToTarget({ ...myDeskCoord, seq: walkCounterRef.current });
+          setBanner("Berjalan otomatis ke meja Anda...");
+        } else {
+          setBanner("Anda belum mengklaim meja. Klik meja lalu pilih Klaim.");
+          setActiveModal("desk");
+        }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        setGhostMode((g) => {
+          const next = !g;
+          socketRef.current?.emit("player:state", { ghostMode: next });
+          return next;
+        });
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowSearch((s) => !s);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setShowSearch(true);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        handleStatusChange("available");
+        setBanner("Status: Available");
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        handleStatusChange("busy");
+        setBanner("Status: Busy");
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "u") {
+        e.preventDefault();
+        handleStatusChange("away");
+        setBanner("Status: Away");
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setMiniMode((m) => !m);
+        return;
+      }
+
+      if (inInput) return;
+
+      if (!mod && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        setSnapToSelfSeq((s) => s + 1);
+        return;
+      }
+
+      if (e.key === "/") {
+        e.preventDefault();
+        setQuickChatOpen(true);
+        return;
+      }
+
+      if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const em = emoteList[idx];
+        if (em) {
+          triggerEmote(em.key);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  const handleCreateMeeting = async () => {
+    setCreatingMeeting(true);
+    try {
+      const res = await fetch("/api/meetings", { method: "POST" });
+      const data = (await res.json()) as { meetPath?: string; error?: string };
+      if (!res.ok || !data.meetPath) {
+        setBanner(data.error ?? "Gagal membuat rapat.");
+        return;
+      }
+      router.push(data.meetPath);
+    } finally {
+      setCreatingMeeting(false);
+    }
+  };
+
+  const handleMove = useCallback(
+    (
+      x: number,
+      y: number,
+      direction: Direction,
+      meta?: { goKart?: boolean; ghostMode?: boolean },
+    ) => {
+      if (dancing) setDancing(false);
+      seqRef.current += 1;
+      socketRef.current?.emit("player:move", {
+        x,
+        y,
+        direction,
+        seq: seqRef.current,
+        goKart: meta?.goKart,
+        ghostMode: meta?.ghostMode,
+      });
+    },
+    [dancing],
+  );
+
+  const handleInteract = useCallback((objectType: string, objectId: string) => {
     if (objectType === "quest_board") setActiveModal("quests");
     else if (objectType === "quiz_machine") setActiveModal("quiz");
     else if (objectType === "leaderboard") setActiveModal("leaderboard");
-  }, []);
+    else if (objectType === "whiteboard") setActiveModal("whiteboard");
+    else if (objectType === "board_game") setActiveModal("board_game");
+    else if (objectType === "info_board") setActiveModal("info_board");
+    else if (objectType === "custom_embed") {
+      const obj = roomData?.objects.find((o) => o.id === objectId);
+      setEmbedUrl(obj?.customUrl);
+      setActiveModal("custom_embed");
+    } else if (
+      objectType === "desk_dual" ||
+      objectType === "desk_monitor" ||
+      objectType === "desk_clean" ||
+      objectType === "desk_reception"
+    ) {
+      setSelectedDeskId(objectId);
+      setActiveModal("desk");
+    } else if (objectType === "coffee_bar") {
+      socketRef.current?.emit("player:emote", { emote: "coffee" });
+      setBanner("☕ Sedang menyeduh kopi di Pantry...");
+    } else if (objectType === "water_cooler") {
+      socketRef.current?.emit("player:emote", { emote: "coffee" });
+      setBanner("💧 Mengambil air minum di dispenser...");
+    } else if (objectType === "arcade_console") {
+      socketRef.current?.emit("player:emote", { emote: "fire" });
+      setActiveModal("board_game");
+    } else if (objectType === "pingpong") {
+      socketRef.current?.emit("player:emote", { emote: "party" });
+      setBanner("🏓 Bermain pingpong sejenak!");
+    } else if (objectType === "aquarium") {
+      socketRef.current?.emit("player:emote", { emote: "idea" });
+      setBanner("🐠 Menikmati pemandangan akuarium kantor.");
+    }
+  }, [roomData]);
 
   const handleStatusChange = (nextStatus: PlayerStatus) => {
     setStatus(nextStatus);
@@ -317,406 +1153,1936 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
   const triggerEmote = (emote: EmoteKey) => {
     socketRef.current?.emit("player:emote", { emote });
     setShowEmotes(false);
+
+    // High Five detection: bila melambai dekat rekan yang baru saja melambai
+    if (emote === "wave") {
+      const self = players.find((p) => p.userId === user.id);
+      if (self) {
+        const now = Date.now();
+        for (const [peerId, wavedAt] of recentWaversRef.current.entries()) {
+          if (now - wavedAt < 6000) {
+            const peer = players.find((p) => p.userId === peerId);
+            if (peer && Math.hypot(peer.x - self.x, peer.y - self.y) <= 2.3) {
+              socketRef.current?.emit("player:high_five", { targetUserId: peerId });
+              break;
+            }
+          }
+        }
+      }
+    }
   };
 
-  const handleSendChat = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSendRoomChat = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = chatInput.trim();
     if (!trimmed) return;
     setChatError(null);
-    socketRef.current?.emit("chat:send", { text: trimmed });
+    socketRef.current?.emit("chat:send", { text: trimmed, scope: chatScope });
     setChatInput("");
   };
 
-  return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#d8f2db] text-slate-100 select-none">
-      {/* Peta Layar Penuh */}
-      {loading || !roomData ? (
-        <div className="flex h-full w-full items-center justify-center text-sm font-medium text-slate-700">
-          Memuat ruangan kantor...
+  const handleSendQuickProximityChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickChatInput.trim();
+    if (!trimmed) {
+      setQuickChatOpen(false);
+      return;
+    }
+    socketRef.current?.emit("chat:send", { text: trimmed, scope: "nearby" });
+    setQuickChatInput("");
+    setQuickChatOpen(false);
+  };
+
+  const sendSocialRequest = (targetUserId: string, type: SocialRequestType) => {
+    socketRef.current?.emit("social:request", { targetUserId, type });
+    setBanner(`Permintaan ${type.replace("_", " ")} dikirim!`);
+    setContextMenu(null);
+  };
+
+  const availableDeskIds = useMemo(
+    () =>
+      (roomData?.objects ?? [])
+        .filter(
+          (o) =>
+            o.type === "desk_dual" ||
+            o.type === "desk_monitor" ||
+            o.type === "desk_clean" ||
+            o.type === "desk_reception",
+        )
+        .map((o) => o.id),
+    [roomData],
+  );
+
+  const currentZoneLocked = currentZoneId
+    ? lockedZones.some((l) => l.zoneId === currentZoneId)
+    : false;
+  const filteredPlayers = useMemo(() => {
+    const q = peopleSearch.trim().toLowerCase();
+    if (!q) return players;
+    return players.filter(
+      (p) =>
+        p.displayName.toLowerCase().includes(q) ||
+        (p.jobTitle ?? "").toLowerCase().includes(q) ||
+        (p.customStatusText ?? "").toLowerCase().includes(q),
+    );
+  }, [players, peopleSearch]);
+
+  const handleCopyInviteLink = () => {
+    if (typeof window === "undefined") return;
+    const url = `${window.location.origin}/office?room=${encodeURIComponent(roomId)}`;
+    void navigator.clipboard?.writeText(url);
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
+  // Mini mode view (PRD Seksi 11)
+  if (miniMode) {
+    return (
+      <div className="fixed right-4 bottom-4 z-50 flex w-80 flex-col gap-2.5 rounded-2xl border border-[#E7E9ED] bg-white/95 p-3.5 text-[#20262E] shadow-xl backdrop-blur-md">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className={`h-2.5 w-2.5 rounded-full ${STATUS_DOT[status]}`} />
+            <span className="text-xs font-semibold">{roomName} · Mini Mode</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMiniMode(false)}
+            className="rounded-lg bg-[#4F56DF] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6]"
+          >
+            Perbesar
+          </button>
         </div>
-      ) : (
-        <OfficeCanvas
-          roomData={roomData}
-          selfUserId={user.id}
-          players={players}
-          zoom={zoom}
-          latestEmote={latestEmote}
-          onMove={handleMove}
-          onInteract={handleInteract}
-          onPortalEnter={(nextRoomId) => setRoomId(nextRoomId)}
-        />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleToggleMedia("mic")}
+            className={`flex-1 rounded-xl py-1.5 text-xs font-semibold transition-colors duration-150 ${
+              micOn
+                ? "bg-[#20A46B] text-white"
+                : "border border-[#E7E9ED] bg-[#F1F3F5] text-[#20262E]"
+            }`}
+          >
+            {micOn ? "Mic On" : "Mic Off"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleToggleMedia("cam")}
+            className={`flex-1 rounded-xl py-1.5 text-xs font-semibold transition-colors duration-150 ${
+              camOn
+                ? "bg-[#20A46B] text-white"
+                : "border border-[#E7E9ED] bg-[#F1F3F5] text-[#20262E]"
+            }`}
+          >
+            {camOn ? "Cam On" : "Cam Off"}
+          </button>
+          <span className="text-[11px] font-medium text-[#747D89] tabular-nums">
+            {nearbyPlayers.length} dekat
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  const toggleLeftPanel = (tab: "space" | "people" | "chat" | "tools") => {
+    setLeftPanel((prev) => (prev === tab ? "none" : tab));
+  };
+
+  const STATUS_OPTIONS: Array<{ value: PlayerStatus; label: string; dot: string }> = [
+    { value: "available", label: "Active", dot: "bg-[#20A46B]" },
+    { value: "busy", label: "Busy", dot: "bg-[#E25C65]" },
+    { value: "in_focus", label: "In Focus", dot: "bg-[#4F56DF]" },
+    { value: "dnd", label: "Do Not Disturb", dot: "bg-red-600" },
+    { value: "away", label: "Away", dot: "bg-amber-400" },
+    { value: "in_meeting", label: "In Meeting", dot: "bg-purple-500" },
+  ];
+
+  const activeStatusLabel =
+    STATUS_OPTIONS.find((s) => s.value === status)?.label ?? "Active";
+
+  return (
+    <div
+      className="relative flex h-screen w-screen overflow-hidden bg-[#F7F8FA] text-[#20262E] select-none"
+      onClick={() => {
+        setContextMenu(null);
+        setShowStatusMenu(false);
+        setShowMoreMenu(false);
+      }}
+    >
+      {/* 1. NAVIGATION RAIL (Minimal Light, 58px) */}
+      <nav
+        aria-label="Navigasi utama kantor"
+        className="z-30 flex h-full w-[58px] shrink-0 flex-col items-center justify-between border-r border-[#E7E9ED] bg-white py-3"
+      >
+        <div className="flex flex-col items-center gap-1.5">
+          {/* Workspace / Brand Switcher */}
+          <button
+            type="button"
+            onClick={() => toggleLeftPanel("space")}
+            title={`Workspace: ${roomName}`}
+            aria-label="Workspace dan Ruangan"
+            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
+              leftPanel === "space"
+                ? "bg-[#4F56DF] text-white shadow-xs"
+                : "bg-[#4F56DF]/10 text-[#4F56DF] hover:bg-[#4F56DF]/15"
+            }`}
+          >
+            <Building2 className="h-5 w-5" strokeWidth={1.85} />
+          </button>
+
+          <div className="my-1.5 h-px w-7 bg-[#E7E9ED]" />
+
+          {/* People & Workspace Sidebar */}
+          <button
+            type="button"
+            onClick={() => toggleLeftPanel("people")}
+            title="Rekan Kerja & Ruang"
+            aria-label="Rekan Kerja dan Ruang"
+            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
+              leftPanel === "people"
+                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            {leftPanel === "people" && (
+              <span className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-[#4F56DF]" />
+            )}
+            <Users className="h-5 w-5" strokeWidth={1.75} />
+            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#20A46B] px-1 text-[9px] font-bold text-white tabular-nums">
+              {players.length}
+            </span>
+          </button>
+
+          {/* Search */}
+          <button
+            type="button"
+            onClick={() => setShowSearch(true)}
+            title="Cari Rekan & Ruangan (Ctrl/Cmd + K)"
+            aria-label="Cari Cepat"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+          >
+            <Search className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+
+          {/* Conversations / Chat */}
+          <button
+            type="button"
+            onClick={() => toggleLeftPanel("chat")}
+            title="Obrolan (Channel, DM, Sekitar)"
+            aria-label="Obrolan"
+            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
+              leftPanel === "chat"
+                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            {leftPanel === "chat" && (
+              <span className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-[#4F56DF]" />
+            )}
+            <MessageSquare className="h-5 w-5" strokeWidth={1.75} />
+            {unreadChat > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#E25C65] px-1 text-[9px] font-bold text-white tabular-nums">
+                {unreadChat}
+              </span>
+            )}
+          </button>
+
+          {/* Calendar & Meetings */}
+          <button
+            type="button"
+            onClick={() => setActiveModal("calendar")}
+            title="Kalender & Integrasi"
+            aria-label="Kalender"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+          >
+            <Calendar className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+
+          {/* Objects & Workspace Tools */}
+          <button
+            type="button"
+            onClick={() => toggleLeftPanel("tools")}
+            title="Meja, Objek & Aktivitas"
+            aria-label="Objek dan Aktivitas"
+            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
+              leftPanel === "tools"
+                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            {leftPanel === "tools" && (
+              <span className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-[#4F56DF]" />
+            )}
+            <LayoutGrid className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+        </div>
+
+        {/* Utility Navigation (Bawah) */}
+        <div className="flex flex-col items-center gap-1.5 border-t border-[#E7E9ED] pt-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (myDeskCoord) {
+                walkCounterRef.current += 1;
+                setWalkToTarget({
+                  x: myDeskCoord.x,
+                  y: myDeskCoord.y,
+                  seq: walkCounterRef.current,
+                });
+              } else {
+                setActiveModal("desk");
+              }
+            }}
+            title="Meja Saya (Ctrl/Cmd + D)"
+            aria-label="Meja Saya"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+          >
+            <Armchair className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+
+          {(user.role === "ADMIN" || user.role === "MAPMAKER") && (
+            <Link
+              href="/studio"
+              title="Studio Editor Ruangan"
+              aria-label="Studio Editor Ruangan"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-[#4F56DF] transition-[background-color,color] duration-150 hover:bg-[#4F56DF]/10"
+            >
+              <Hammer className="h-5 w-5" strokeWidth={1.75} />
+            </Link>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setActiveModal("avatar")}
+            title="Avatar & Pengaturan Tampilan"
+            aria-label="Avatar"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+          >
+            <Palette className="h-5 w-5" strokeWidth={1.75} />
+          </button>
+        </div>
+      </nav>
+
+      {/* 2. WORKSPACE SIDEBAR (Clean Light, 276px, Collapsible) */}
+      {leftPanel !== "none" && (
+        <aside className="z-20 flex h-full w-[276px] shrink-0 flex-col border-r border-[#E7E9ED] bg-white text-[#20262E] transition-[width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] max-md:fixed max-md:top-0 max-md:left-[58px] max-md:shadow-xl">
+          {leftPanel === "space" && (
+            <div className="flex h-full flex-col">
+              <div className="flex items-center justify-between border-b border-[#E7E9ED] px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#747D89]">Workspace</p>
+                  <h2 className="truncate text-[15px] font-semibold text-[#20262E]">
+                    Virtual Office
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLeftPanel("none")}
+                  title="Tutup panel"
+                  className="rounded-lg p-1.5 text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                >
+                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </div>
+
+              <div className="vo-scroll flex-1 space-y-4 overflow-y-auto p-3.5 text-[13px]">
+                {/* Saldo Koin Ringkas */}
+                <div className="flex items-center justify-between rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] px-3 py-2">
+                  <span className="flex items-center gap-2 text-xs font-medium text-[#747D89]">
+                    <Coins className="h-4 w-4 text-amber-500" strokeWidth={1.75} />
+                    Saldo Koin
+                  </span>
+                  <span className="text-xs font-semibold text-[#20262E] tabular-nums">
+                    {coins}
+                  </span>
+                </div>
+
+                {/* Daftar Ruangan */}
+                <div>
+                  <p className="mb-2 px-1 text-[11px] font-semibold text-[#747D89]">
+                    Lantai &amp; Ruangan
+                  </p>
+                  <div className="space-y-1">
+                    {rooms.map((r) => {
+                      const active = r.slug === roomId || r.id === roomId;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => {
+                            setChatMessages([]);
+                            setRoomId(r.slug);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] transition-colors duration-150 ${
+                            active
+                              ? "bg-[#4F56DF]/10 font-semibold text-[#4F56DF]"
+                              : "text-[#20262E] hover:bg-[#F1F3F5]"
+                          }`}
+                        >
+                          <span className="truncate">{r.name}</span>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Aksi Cepat Ruang */}
+                <div className="space-y-1.5 border-t border-[#E7E9ED] pt-3">
+                  <p className="mb-1 px-1 text-[11px] font-semibold text-[#747D89]">
+                    Aksi Cepat
+                  </p>
+                  <button
+                    type="button"
+                    disabled={creatingMeeting}
+                    onClick={() => void handleCreateMeeting()}
+                    className="flex w-full items-center gap-2 rounded-xl bg-[#4F56DF] px-3 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6] disabled:opacity-60"
+                  >
+                    <Video className="h-4 w-4" strokeWidth={1.75} />
+                    {creatingMeeting ? "Membuat Rapat..." : "Buat Rapat Instan"}
+                  </button>
+                  <Link
+                    href="/events"
+                    className="flex w-full items-center gap-2 rounded-xl border border-[#E7E9ED] bg-white px-3 py-2 text-xs font-medium text-[#20262E] transition-colors duration-150 hover:bg-[#F1F3F5]"
+                  >
+                    <Calendar className="h-4 w-4 text-[#747D89]" strokeWidth={1.75} />
+                    Acara &amp; Agenda Kantor
+                  </Link>
+                  {user.role === "ADMIN" && (
+                    <Link
+                      href="/admin/users"
+                      className="flex w-full items-center gap-2 rounded-xl border border-[#E7E9ED] bg-white px-3 py-2 text-xs font-medium text-[#20262E] transition-colors duration-150 hover:bg-[#F1F3F5]"
+                    >
+                      <UserCheck className="h-4 w-4 text-[#20A46B]" strokeWidth={1.75} />
+                      Panel Admin
+                    </Link>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {leftPanel === "people" && (
+            <div className="flex h-full flex-col">
+              {/* Workspace Header */}
+              <div className="flex items-center justify-between border-b border-[#E7E9ED] px-4 py-3">
+                <div className="min-w-0">
+                  <h2 className="truncate text-[16px] font-semibold tracking-tight text-[#20262E]">
+                    Virtual Office
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLeftPanel("none")}
+                  title="Tutup sidebar"
+                  className="rounded-lg p-1.5 text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                >
+                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </div>
+
+              {/* Compact Floor / Room Selector */}
+              <div className="border-b border-[#E7E9ED] px-3.5 py-2.5">
+                <div className="relative">
+                  <select
+                    aria-label="Pilih lantai atau ruangan"
+                    value={rooms.find((r) => r.slug === roomId || r.id === roomId)?.slug ?? roomId}
+                    onChange={(e) => {
+                      setChatMessages([]);
+                      setRoomId(e.target.value);
+                      e.currentTarget.blur();
+                    }}
+                    className="h-8 w-full appearance-none rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] pr-8 pl-2.5 text-xs font-medium text-[#20262E] transition-colors duration-150 hover:bg-[#F1F3F5] focus:border-[#4F56DF] focus:outline-none"
+                  >
+                    {rooms.length > 0 ? (
+                      rooms.map((r) => (
+                        <option key={r.id} value={r.slug}>
+                          {r.name}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={roomId}>{roomName}</option>
+                    )}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#747D89]" />
+                </div>
+              </div>
+
+              <div className="vo-scroll flex-1 space-y-3 overflow-y-auto p-3.5">
+                {/* Compact Invite Interface */}
+                <div className="rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#20262E]">
+                        Undang Rekan
+                      </p>
+                      <p className="truncate text-[11px] text-[#747D89]">
+                        Bagikan tautan ke ruangan ini
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={handleCopyInviteLink}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[#4F56DF] px-2.5 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6] active:scale-[0.98]"
+                      >
+                        {copiedInvite ? (
+                          <>
+                            <Check className="h-3 w-3" />
+                            <span>Tersalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="h-3 w-3" />
+                            <span>Undang</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyInviteLink}
+                        title="Salin tautan ruangan"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E7E9ED] bg-white text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* People Search */}
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#9AA2AC]" />
+                  <input
+                    value={peopleSearch}
+                    onChange={(e) => setPeopleSearch(e.target.value)}
+                    placeholder="Cari rekan kerja..."
+                    className="h-8 w-full rounded-lg border border-transparent bg-[#F1F3F5] pr-7 pl-8 text-xs text-[#20262E] placeholder-[#9AA2AC] transition-colors duration-150 focus:border-[#4F56DF] focus:bg-white focus:outline-none"
+                  />
+                  {peopleSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setPeopleSearch("")}
+                      aria-label="Hapus pencarian"
+                      className="absolute top-1/2 right-2 -translate-y-1/2 text-[#9AA2AC] hover:text-[#20262E]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Nearby / Conversation Group */}
+                {nearbyPlayers.length > 0 && (
+                  <div>
+                    <p className="mb-1.5 px-1 text-[11px] font-semibold text-[#20A46B]">
+                      Dalam Percakapan ({nearbyPlayers.length})
+                    </p>
+                    <div className="space-y-1">
+                      {nearbyPlayers.map((p) => (
+                        <div
+                          key={`near-${p.userId}`}
+                          className="flex items-center justify-between rounded-xl border border-[#20A46B]/25 bg-[#20A46B]/5 px-2.5 py-1.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <MiniAvatar avatar={p.avatar} size={24} />
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-medium text-[#20262E]">
+                                {p.displayName}
+                              </p>
+                              <p className="text-[10px] text-[#20A46B]">
+                                {p.inPrivateZone
+                                  ? "Area Privat"
+                                  : `Volume ${Math.round(p.volume * 100)}%`}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Online Members List */}
+                <div>
+                  <p className="mb-1.5 px-1 text-[11px] font-semibold text-[#747D89] tabular-nums">
+                    Online ({filteredPlayers.length})
+                  </p>
+                  <ul className="space-y-0.5">
+                    {filteredPlayers.map((p) => (
+                      <li
+                        key={p.userId}
+                        className="group rounded-xl px-2 py-2 transition-colors duration-150 hover:bg-[#F1F3F5]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <div className="relative shrink-0">
+                              <MiniAvatar avatar={p.avatar} size={28} />
+                              <span
+                                className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${STATUS_DOT[p.status]}`}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-medium text-[#20262E]">
+                                {p.customStatusEmoji ? `${p.customStatusEmoji} ` : ""}
+                                {p.userId === user.id ? `${p.displayName} (Kamu)` : p.displayName}
+                              </p>
+                              <p className="truncate text-[11px] text-[#747D89]">
+                                {p.jobTitle ||
+                                  p.customStatusText ||
+                                  (p.spotifyTrack ? `🎵 ${p.spotifyTrack}` : p.status.replace("_", " "))}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {p.userId !== user.id && (
+                          <div className="mt-1.5 hidden flex-wrap gap-1 pl-9 group-hover:flex">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                locateCounterRef.current += 1;
+                                setLocateTarget({ x: p.x, y: p.y, seq: locateCounterRef.current });
+                              }}
+                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-[#4F56DF] hover:text-[#4F56DF]"
+                            >
+                              Locate
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                walkCounterRef.current += 1;
+                                setWalkToTarget({
+                                  x: Math.round(p.x),
+                                  y: Math.round(p.y),
+                                  seq: walkCounterRef.current,
+                                });
+                              }}
+                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-[#20A46B] hover:text-[#20A46B]"
+                            >
+                              Walk Over
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setFollowUserId(p.userId)}
+                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-[#4F56DF] hover:text-[#4F56DF]"
+                            >
+                              Follow
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => sendSocialRequest(p.userId, "wave")}
+                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-amber-500 hover:text-amber-600"
+                            >
+                              Wave
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {/* Compact Announcement / Tips Panel (Tidak mendominasi sidebar) */}
+              {showAnnouncement && (
+                <div className="border-t border-[#E7E9ED] bg-[#F7F8FA] px-3.5 py-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-[#20262E]">
+                        Pintasan Ruang Kerja
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[#747D89]">
+                        Klik kursi untuk duduk, tekan <kbd className="rounded border border-[#E7E9ED] bg-white px-1 text-[10px]">X</kbd> di dekat objek, atau <kbd className="rounded border border-[#E7E9ED] bg-white px-1 text-[10px]">/</kbd> untuk chat sekitar.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAnnouncement(false)}
+                      aria-label="Tutup pengumuman"
+                      className="shrink-0 rounded p-0.5 text-[#9AA2AC] hover:bg-[#E7E9ED] hover:text-[#20262E]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {leftPanel === "chat" && (
+            <RichChatDrawer
+              embedded
+              selfUserId={user.id}
+              roomMessages={chatMessages}
+              proximityLog={proximityLog}
+              chatScope={chatScope}
+              onScopeChange={setChatScope}
+              chatInput={chatInput}
+              onChatInputChange={setChatInput}
+              onSendRoomChat={handleSendRoomChat}
+              chatError={chatError}
+              onClose={() => setLeftPanel("none")}
+            />
+          )}
+
+          {leftPanel === "tools" && (
+            <div className="flex h-full flex-col">
+              <div className="flex items-center justify-between border-b border-[#E7E9ED] px-4 py-3">
+                <h2 className="text-[14px] font-semibold text-[#20262E]">
+                  Meja &amp; Objek Kantor
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setLeftPanel("none")}
+                  title="Tutup panel"
+                  className="rounded-lg p-1.5 text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                >
+                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </div>
+              <div className="vo-scroll flex-1 space-y-1.5 overflow-y-auto p-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("desk")}
+                  className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-left transition-colors duration-150 hover:border-[#E7E9ED] hover:bg-[#F7F8FA]"
+                >
+                  <Armchair className="h-4 w-4 text-[#20A46B]" strokeWidth={1.75} />
+                  <div>
+                    <p className="font-semibold text-[#20262E]">Meja Pribadi</p>
+                    <p className="text-[11px] text-[#747D89]">Klaim, hias, dan atur privasi</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("whiteboard")}
+                  className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-left transition-colors duration-150 hover:border-[#E7E9ED] hover:bg-[#F7F8FA]"
+                >
+                  <PenTool className="h-4 w-4 text-[#4F56DF]" strokeWidth={1.75} />
+                  <div>
+                    <p className="font-semibold text-[#20262E]">Whiteboard Kolaboratif</p>
+                    <p className="text-[11px] text-[#747D89]">Catatan &amp; sketsa tim realtime</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("board_game")}
+                  className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-left transition-colors duration-150 hover:border-[#E7E9ED] hover:bg-[#F7F8FA]"
+                >
+                  <Gamepad2 className="h-4 w-4 text-amber-500" strokeWidth={1.75} />
+                  <div>
+                    <p className="font-semibold text-[#20262E]">Gim Papan Kantor</p>
+                    <p className="text-[11px] text-[#747D89]">Codenames, Draw Battle, Golf</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("info_board")}
+                  className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-left transition-colors duration-150 hover:border-[#E7E9ED] hover:bg-[#F7F8FA]"
+                >
+                  <Megaphone className="h-4 w-4 text-sky-500" strokeWidth={1.75} />
+                  <div>
+                    <p className="font-semibold text-[#20262E]">Papan Informasi</p>
+                    <p className="text-[11px] text-[#747D89]">Pengumuman &amp; tautan penting</p>
+                  </div>
+                </button>
+
+                <div className="my-2 h-px bg-[#E7E9ED]" />
+
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("quests")}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-150 hover:bg-[#F1F3F5]"
+                >
+                  <Sparkles className="h-4 w-4 text-amber-500" strokeWidth={1.75} />
+                  <span className="font-medium text-[#20262E]">Misi Harian (Quests)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("quiz")}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-150 hover:bg-[#F1F3F5]"
+                >
+                  <Compass className="h-4 w-4 text-[#20A46B]" strokeWidth={1.75} />
+                  <span className="font-medium text-[#20262E]">Kuis Kantor</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("leaderboard")}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-150 hover:bg-[#F1F3F5]"
+                >
+                  <Award className="h-4 w-4 text-[#4F56DF]" strokeWidth={1.75} />
+                  <span className="font-medium text-[#20262E]">Papan Peringkat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("shop")}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-150 hover:bg-[#F1F3F5]"
+                >
+                  <ShoppingBag className="h-4 w-4 text-rose-500" strokeWidth={1.75} />
+                  <span className="font-medium text-[#20262E]">Toko Item Avatar</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </aside>
       )}
 
-      {/* Floating Top-Left Pill */}
-      <div className="pointer-events-auto fixed top-4 left-4 z-20 flex items-center gap-3 rounded-2xl border border-slate-700/70 bg-slate-900/90 px-4 py-2 shadow-xl backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-          {rooms.length > 1 ? (
-            <select
-              aria-label="Pilih ruangan"
-              value={rooms.find((r) => r.slug === roomId || r.id === roomId)?.slug ?? roomId}
-              onChange={(e) => {
-                setChatMessages([]);
-                setRoomId(e.target.value);
-              }}
-              className="bg-transparent text-sm font-bold tracking-tight text-white focus:outline-none"
-            >
-              {rooms.map((r) => (
-                <option key={r.id} value={r.slug} className="bg-slate-900">
-                  {r.name}
-                </option>
+      {/* 3. GAME VIEWPORT & FLOATING LIGHT HUD */}
+      <main className="relative flex-1 overflow-hidden bg-[#DFF4DE]">
+        {officeCallView === "meeting" && nearbyPlayers.length > 0 ? (
+          <div className="flex h-full w-full flex-col items-center justify-center bg-[#F7F8FA] p-8 pb-24">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="text-sm font-semibold text-[#20262E]">
+                Meeting View ({nearbyPlayers.length + 1} peserta)
+              </span>
+              <button
+                type="button"
+                onClick={() => setOfficeCallView("office")}
+                className="rounded-xl bg-[#4F56DF] px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6]"
+              >
+                Kembali ke Office View
+              </button>
+            </div>
+            <div className="grid w-full max-w-4xl grid-cols-2 gap-4 sm:grid-cols-3">
+              <div className="flex aspect-video flex-col items-center justify-center rounded-2xl border-2 border-[#20A46B] bg-white shadow-sm">
+                <MiniAvatar avatar={avatar} size={56} />
+                <span className="mt-2 text-xs font-semibold text-[#20262E]">
+                  {user.displayName} (Kamu)
+                </span>
+              </div>
+              {nearbyPlayers.map((p) => (
+                <div
+                  key={p.userId}
+                  className="flex aspect-video flex-col items-center justify-center rounded-2xl border border-[#E7E9ED] bg-white shadow-sm"
+                >
+                  <MiniAvatar avatar={p.avatar} size={56} />
+                  <span className="mt-2 text-xs font-semibold text-[#20262E]">{p.displayName}</span>
+                  <span className="text-[11px] font-medium text-[#20A46B] tabular-nums">
+                    Vol {Math.round(p.volume * 100)}%
+                  </span>
+                </div>
               ))}
-            </select>
-          ) : (
-            <span className="text-sm font-bold tracking-tight text-white">
-              {roomName}
+            </div>
+          </div>
+        ) : loading || !roomData ? (
+          <div className="flex h-full w-full items-center justify-center text-sm font-medium text-[#747D89]">
+            Memuat ruangan kantor...
+          </div>
+        ) : (
+          <OfficeCanvas
+            roomId={activeRoomDbId}
+            roomData={roomData}
+            selfUserId={user.id}
+            players={players}
+            zoom={zoom}
+            viewMode={viewMode}
+            ghostMode={ghostMode}
+            goKart={goKart}
+            dancing={dancing}
+            handRaised={handRaised}
+            latestEmote={latestEmote}
+            latestConfetti={latestConfetti}
+            latestBubble={latestBubble}
+            serverCorrection={serverCorrection}
+            walkToTarget={walkToTarget}
+            locateTarget={locateTarget}
+            snapToSelfSeq={snapToSelfSeq}
+            followUserId={followUserId}
+            photoSeq={photoSeq}
+            deskOverlays={deskOverlays}
+            spotlightUsers={spotlightUsers}
+            lockedZones={lockedZones}
+            onMove={handleMove}
+            onInteract={handleInteract}
+            onDoorKnock={(zoneId, zoneName) => {
+              const lock = lockedZones.find((l) => l.zoneId === zoneId);
+              if (lock?.lockedBy) {
+                socketRef.current?.emit("social:request", {
+                  targetUserId: lock.lockedBy,
+                  type: "join_request",
+                });
+              }
+              setBanner(`Mengetuk pintu ${zoneName}... Menunggu izin masuk.`);
+            }}
+            onDoorEvent={(ev) => {
+              if (ev.closed && ev.reason === "enter") {
+                setBanner(`Pintu ${ev.zoneName} tertutup otomatis.`);
+              }
+            }}
+            onPortalEnter={(nextRoomId) => {
+              setChatMessages([]);
+              setRoomId(nextRoomId);
+            }}
+            onToggleGoKart={() => {
+              setGoKart((k) => {
+                const next = !k;
+                socketRef.current?.emit("player:state", { goKart: next });
+                return next;
+              });
+            }}
+            onToggleDance={() => {
+              setDancing((d) => {
+                const next = !d;
+                socketRef.current?.emit("player:state", { dancing: next });
+                return next;
+              });
+            }}
+            onTriggerConfetti={() => socketRef.current?.emit("player:confetti")}
+            onAvatarContextMenu={(p, cx, cy) => setContextMenu({ player: p, x: cx, y: cy })}
+            onZoomChange={(nz) => setZoom(nz)}
+            onNearbyObjectChange={setNearbyObject}
+            onSeatedChange={setSeatedSeat}
+            onZoneCardSelect={setSelectedZoneCard}
+          />
+        )}
+
+        {/* Top-Left Minimal Pill (Hanya expand sidebar / indikator zona privat) */}
+        <div className="pointer-events-auto absolute top-3.5 left-3.5 z-10 flex items-center gap-2">
+          {leftPanel === "none" && (
+            <button
+              type="button"
+              onClick={() => setLeftPanel("people")}
+              className="flex h-8 items-center gap-2 rounded-xl border border-[#E7E9ED] bg-white/95 px-3 text-xs font-semibold text-[#20262E] shadow-sm backdrop-blur-md transition-colors duration-150 hover:bg-[#F1F3F5]"
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5 text-[#747D89]" />
+              <span>{roomName}</span>
+            </button>
+          )}
+
+          {selfOnSpotlight && (
+            <span className="flex h-8 items-center gap-1.5 rounded-xl bg-amber-500 px-3 text-[11px] font-semibold text-white shadow-sm">
+              <Megaphone className="h-3.5 w-3.5" />
+              Spotlight Aktif
             </span>
           )}
-        </div>
-        <span className="h-4 w-px bg-slate-700" />
-        <span className="text-xs font-semibold text-amber-300">
-          {coins} Koin
-        </span>
-        {user.role === "ADMIN" ? (
-          <Link
-            href="/admin/users"
-            className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
-          >
-            Admin
-          </Link>
-        ) : null}
-        <Link
-          href="/"
-          className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-slate-800"
-        >
-          Beranda
-        </Link>
-      </div>
 
-      {/* Proximity Presence Cards (tengah atas, muncul saat dekat rekan) */}
-      {nearbyPlayers.length > 0 ? (
-        <div className="pointer-events-auto fixed top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
-          {nearbyPlayers.slice(0, 3).map((peer) => (
-            <div
-              key={peer.userId}
-              className="flex items-center gap-2.5 rounded-2xl border border-emerald-500/40 bg-slate-900/92 px-3 py-2 shadow-2xl backdrop-blur-md"
+          {currentZoneId && (
+            <button
+              type="button"
+              onClick={() =>
+                socketRef.current?.emit("zone:lock", {
+                  zoneId: currentZoneId,
+                  locked: !currentZoneLocked,
+                })
+              }
+              className={`flex h-8 items-center gap-1.5 rounded-xl px-3 text-[11px] font-semibold shadow-sm transition-colors duration-150 ${
+                currentZoneLocked
+                  ? "bg-[#E25C65] text-white"
+                  : "border border-[#E7E9ED] bg-white/95 text-[#20262E] hover:bg-[#F1F3F5]"
+              }`}
             >
-              <MiniAvatar avatar={peer.avatar} size={32} />
-              <div className="leading-tight">
-                <p className="text-xs font-semibold text-white">
-                  {peer.displayName}
-                </p>
-                <p className="text-[10px] capitalize text-emerald-300">
-                  Di dekatmu · {peer.status.replace("_", " ")}
-                </p>
+              {currentZoneLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5 text-[#747D89]" />}
+              {currentZoneLocked ? "Area Terkunci" : "Area Privat"}
+            </button>
+          )}
+        </div>
+
+        {/* Top-Center Proximity Call Bar (Floating Light) */}
+        {nearbyPlayers.length > 0 && (
+          <div className="pointer-events-auto absolute top-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2">
+            {!autoListen && !listeningIn ? (
+              <div className="flex items-center gap-2.5 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3.5 py-2 text-xs text-[#20262E] shadow-md backdrop-blur-md">
+                <span>Percakapan dekat Anda ({nearbyPlayers.length} orang)</span>
+                <button
+                  type="button"
+                  onClick={() => setListeningIn(true)}
+                  className="rounded-lg bg-[#20A46B] px-2.5 py-1 font-semibold text-white hover:bg-[#1B8E5C]"
+                >
+                  Listen in
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-white/95 p-1.5 shadow-md backdrop-blur-md">
+                {nearbyPlayers.slice(0, 4).map((peer) => (
+                  <div
+                    key={peer.userId}
+                    className="flex items-center gap-2 rounded-xl border border-[#20A46B]/30 bg-[#F7F8FA] px-2.5 py-1 text-[#20262E]"
+                  >
+                    <MiniAvatar avatar={peer.avatar} size={24} />
+                    <div className="leading-tight">
+                      <p className="max-w-[90px] truncate text-[11px] font-semibold">
+                        {peer.displayName}
+                      </p>
+                      <p className="text-[10px] font-medium text-[#20A46B] tabular-nums">
+                        {peer.inPrivateZone ? "Privat" : `${Math.round(peer.volume * 100)}%`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      title="Bisukan sementara"
+                      onClick={() =>
+                        setMutedConversations((prev) => new Set(prev).add(peer.userId))
+                      }
+                      className="rounded-lg p-1 text-[#747D89] hover:bg-[#E25C65]/15 hover:text-[#E25C65]"
+                    >
+                      <VolumeX className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {officeSettings.autoLockDesks &&
+                  players
+                    .filter(
+                      (p) =>
+                        p.userId !== user.id &&
+                        !joinedPrivatePeers.has(p.userId) &&
+                        Math.hypot(
+                          p.x - (players.find((s) => s.userId === user.id)?.x ?? 0),
+                          p.y - (players.find((s) => s.userId === user.id)?.y ?? 0),
+                        ) <= 5,
+                    )
+                    .slice(0, 2)
+                    .map((p) => (
+                      <button
+                        key={`join-${p.userId}`}
+                        type="button"
+                        onClick={() =>
+                          setJoinedPrivatePeers((prev) => new Set(prev).add(p.userId))
+                        }
+                        className="rounded-xl border border-[#4F56DF]/30 bg-[#4F56DF]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#4F56DF] hover:bg-[#4F56DF]/20"
+                      >
+                        Gabung {p.displayName.split(" ")[0]}
+                      </button>
+                    ))}
+                {mutedConversations.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMutedConversations(new Set())}
+                    className="rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px] font-semibold text-[#747D89] hover:text-[#20262E]"
+                  >
+                    Bunyikan ({mutedConversations.size})
+                  </button>
+                )}
+                {liveKitActive && (
+                  <span className="rounded-lg bg-[#20A46B]/12 px-2 py-1 text-[10px] font-semibold text-[#20A46B]">
+                    LiveKit
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOfficeCallView((v) => (v === "office" ? "meeting" : "office"))
+                  }
+                  className="rounded-xl bg-[#4F56DF] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6]"
+                >
+                  {officeCallView === "office" ? "Meeting View" : "Office View"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Top-Right Area Info Card (Clean Light, Compact) */}
+        {selectedZoneCard && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute top-3.5 right-3.5 z-20 w-72 rounded-2xl border border-[#E7E9ED] bg-white/95 p-3.5 text-[#20262E] shadow-lg backdrop-blur-md"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#4F56DF]/10 text-[#4F56DF]">
+                  <Armchair className="h-4 w-4" strokeWidth={1.75} />
+                </span>
+                <div>
+                  <h3 className="text-[13px] font-semibold leading-tight text-[#20262E]">
+                    {selectedZoneCard.name}
+                  </h3>
+                  <p className="text-[11px] text-[#747D89]">
+                    {selectedZoneCard.category}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => triggerEmote("wave")}
-                className="rounded-lg bg-slate-800 px-2 py-1 text-xs hover:bg-slate-700"
-                title="Sapa"
+                onClick={() => setSelectedZoneCard(null)}
+                aria-label="Tutup kartu area"
+                className="rounded-lg p-1 text-[#9AA2AC] hover:bg-[#F1F3F5] hover:text-[#20262E]"
               >
-                👋
+                <X className="h-4 w-4" />
               </button>
             </div>
-          ))}
-        </div>
-      ) : null}
 
-      {/* Kanan Atas */}
-      <div className="pointer-events-auto fixed top-4 right-4 z-20 flex items-center gap-2">
-        <div className="hidden rounded-xl border border-slate-700/60 bg-slate-900/85 px-3 py-1.5 text-xs text-slate-300 shadow-lg backdrop-blur-md xl:block">
-          Gerak: <span className="font-semibold text-white">WASD / Panah / Klik lantai</span> · Interaksi:{" "}
-          <span className="font-semibold text-amber-300">E</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowParticipants((v) => !v)}
-          className="flex items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/90 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-slate-800"
-        >
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          Peserta ({players.length})
-        </button>
-      </div>
-
-      {/* Banner Peringatan */}
-      {banner ? (
-        <div
-          role="alert"
-          className="fixed top-20 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-amber-500/50 bg-amber-950/90 px-4 py-2 text-xs font-medium text-amber-100 shadow-xl backdrop-blur-md"
-        >
-          {banner}
-        </div>
-      ) : null}
-
-      {/* Floating Minimap */}
-      {showMinimap && roomData ? (
-        <OfficeMinimap
-          roomData={roomData}
-          players={players}
-          selfUserId={user.id}
-          onClose={() => setShowMinimap(false)}
-        />
-      ) : null}
-
-      {/* Floating Right Drawer: Daftar Peserta */}
-      {showParticipants ? (
-        <aside className="fixed top-16 right-4 z-20 flex max-h-[65vh] w-68 flex-col rounded-2xl border border-slate-700/70 bg-slate-900/95 p-4 shadow-2xl backdrop-blur-md">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Online di Ruangan ({players.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => setShowParticipants(false)}
-              className="rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              Tutup
-            </button>
-          </div>
-          <ul className="mt-3 space-y-2 overflow-y-auto text-sm">
-            {players.map((p) => (
-              <li
-                key={p.userId}
-                className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2"
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  walkCounterRef.current += 1;
+                  setWalkToTarget({
+                    x: selectedZoneCard.targetX,
+                    y: selectedZoneCard.targetY,
+                    seq: walkCounterRef.current,
+                  });
+                  setBanner(`Berjalan menuju ${selectedZoneCard.name}...`);
+                }}
+                className="flex h-8 flex-1 items-center justify-center rounded-xl bg-[#4F56DF] px-3 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6] active:scale-[0.98]"
               >
-                <div className="flex items-center gap-2 truncate">
-                  <span
-                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${STATUS_DOT[p.status]}`}
-                  />
-                  <span className="truncate text-xs font-medium text-slate-100">
-                    {p.userId === user.id
-                      ? `${p.displayName} (Kamu)`
-                      : p.displayName}
-                  </span>
-                </div>
-                <span className="text-[11px] capitalize text-slate-400">
-                  {p.status.replace("_", " ")}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </aside>
-      ) : null}
+                Go to
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal("desk")}
+                title="Atur Meja / Area"
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#E7E9ED] bg-white text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
-      {/* Floating Chat Drawer */}
-      {showChat ? (
-        <aside className="fixed right-4 bottom-20 z-20 flex h-80 w-80 flex-col rounded-2xl border border-slate-700/80 bg-slate-900/95 p-3 shadow-2xl backdrop-blur-md">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              Obrolan · {roomName}
-            </h2>
+            <p className="mt-2.5 text-[11px] leading-relaxed text-[#747D89]">
+              {selectedZoneCard.description}
+            </p>
+          </div>
+        )}
+
+        {/* Reminder Kalender 5 Menit Sebelum Acara */}
+        {upcomingReminder && (
+          <div className="pointer-events-auto absolute top-14 right-3.5 z-20 flex items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3.5 py-2.5 text-xs text-[#20262E] shadow-lg backdrop-blur-md">
+            <span>Sebentar lagi: <strong>{upcomingReminder.title}</strong></span>
+            {upcomingReminder.roomId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRoomId(upcomingReminder.roomId!);
+                  setUpcomingReminder(null);
+                }}
+                className="rounded-lg bg-[#20A46B] px-2.5 py-1 font-semibold text-white"
+              >
+                Masuk
+              </button>
+            )}
+            {upcomingReminder.meetingCode && (
+              <button
+                type="button"
+                onClick={() => router.push(`/meet/${upcomingReminder.meetingCode}`)}
+                className="rounded-lg bg-[#4F56DF] px-2.5 py-1 font-semibold text-white"
+              >
+                Join
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setShowChat(false)}
-              className="rounded px-1.5 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+              onClick={() => setUpcomingReminder(null)}
+              className="text-[#9AA2AC] hover:text-[#20262E]"
             >
-              Tutup
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="mt-2 flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
-            {chatMessages.length === 0 ? (
-              <p className="text-slate-500">Belum ada pesan di ruangan ini.</p>
-            ) : (
-              chatMessages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className="rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5"
+        )}
+
+        {/* Incoming Social Request Toasts */}
+        {socialRequests.length > 0 && (
+          <div className="pointer-events-auto absolute top-14 left-3.5 z-20 space-y-2">
+            {socialRequests.map((req) => (
+              <div
+                key={req.id}
+                className="flex items-center gap-2.5 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3.5 py-2.5 text-xs text-[#20262E] shadow-lg backdrop-blur-md"
+              >
+                <span>
+                  <strong>{req.fromDisplayName}</strong>{" "}
+                  {req.type === "wave" && "melambai kepada Anda"}
+                  {req.type === "request_lead" && "mengajak Anda mengikutinya"}
+                  {req.type === "request_join" && "mengundang Anda ke area privat"}
+                  {req.type === "meet_invite" && "mengajak rapat instan"}
+                  {req.type === "invite_join" && "mengundang bergabung ke obrolan"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    socketRef.current?.emit("social:respond", {
+                      requestId: req.id,
+                      targetUserId: req.fromUserId,
+                      type: req.type,
+                      accepted: true,
+                    });
+                    if (req.type === "request_lead") {
+                      setFollowUserId(req.fromUserId);
+                    } else if (req.type === "meet_invite") {
+                      walkCounterRef.current += 1;
+                      setWalkToTarget({ x: 7, y: 4, seq: walkCounterRef.current });
+                    } else {
+                      walkCounterRef.current += 1;
+                      setWalkToTarget({
+                        x: Math.round(req.fromX),
+                        y: Math.round(req.fromY),
+                        seq: walkCounterRef.current,
+                      });
+                    }
+                    setSocialRequests((prev) => prev.filter((r) => r.id !== req.id));
+                  }}
+                  className="rounded-lg bg-[#20A46B] px-2.5 py-1 font-semibold text-white"
                 >
-                  <span className="font-semibold text-emerald-400">
-                    {msg.userId === user.id ? "Kamu" : msg.displayName}:{" "}
-                  </span>
-                  <span className="break-words text-slate-200">{msg.text}</span>
-                </div>
-              ))
-            )}
+                  {req.type === "wave" ? "Datangi" : "Terima"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    socketRef.current?.emit("social:respond", {
+                      requestId: req.id,
+                      targetUserId: req.fromUserId,
+                      type: req.type,
+                      accepted: false,
+                    });
+                    setSocialRequests((prev) => prev.filter((r) => r.id !== req.id));
+                  }}
+                  className="rounded-lg bg-[#F1F3F5] px-2 py-1 text-[#747D89] hover:text-[#20262E]"
+                >
+                  Tutup
+                </button>
+              </div>
+            ))}
           </div>
-          {chatError ? (
-            <p className="mt-1 text-[11px] text-rose-300">{chatError}</p>
-          ) : null}
-          <form onSubmit={handleSendChat} className="mt-2 flex gap-1.5">
+        )}
+
+        {/* Banner Peringatan */}
+        {banner && (
+          <div
+            role="alert"
+            className="absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-[#E7E9ED] bg-white/95 px-4 py-2 text-xs font-medium text-[#20262E] shadow-md backdrop-blur-md"
+          >
+            {banner}
+          </div>
+        )}
+
+        {/* Contextual "Tekan X" Interaction Prompt & Seated Status Pill */}
+        {(nearbyObject || seatedSeat) ? (
+          <div className="pointer-events-auto absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
+            {seatedSeat ? (
+              <div className="flex items-center gap-2 rounded-full border border-[#E7E9ED] bg-white/95 px-3.5 py-1.5 text-xs text-[#20262E] shadow-md backdrop-blur-md">
+                <span className="h-2 w-2 rounded-full bg-[#20A46B]" />
+                <span className="font-medium">Duduk di {seatedSeat.label}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    walkCounterRef.current += 1;
+                    setWalkToTarget({
+                      x: seatedSeat.x,
+                      y: Math.min((roomData?.size.h ?? 24) - 2, seatedSeat.y + 1),
+                      seq: walkCounterRef.current,
+                    });
+                  }}
+                  className="rounded-full bg-[#F1F3F5] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F56DF] hover:bg-[#E7E9ED]"
+                >
+                  Berdiri
+                </button>
+              </div>
+            ) : null}
+
+            {nearbyObject ? (
+              <button
+                type="button"
+                onClick={() => handleInteract(nearbyObject.type, nearbyObject.id)}
+                className="flex items-center gap-2 rounded-full border border-[#E7E9ED] bg-white/95 px-4 py-1.5 text-xs font-semibold text-[#20262E] shadow-md backdrop-blur-md transition-colors duration-150 hover:bg-[#F1F3F5]"
+              >
+                <kbd className="rounded bg-[#4F56DF] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  X
+                </kbd>
+                <span>Buka {nearbyObject.label}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Quick `/` Proximity Chat Input */}
+        {quickChatOpen && (
+          <form
+            onSubmit={handleSendQuickProximityChat}
+            className="pointer-events-auto absolute bottom-20 left-1/2 z-30 flex w-96 -translate-x-1/2 items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-white/95 p-2 shadow-xl backdrop-blur-md"
+          >
+            <span className="pl-2 text-xs font-bold text-[#20A46B]">/</span>
             <input
-              type="text"
-              maxLength={500}
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              placeholder="Tulis pesan..."
-              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              autoFocus
+              value={quickChatInput}
+              onChange={(e) => setQuickChatInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQuickChatOpen(false);
+              }}
+              placeholder="Chat sekitar (muncul di atas avatar)..."
+              className="flex-1 bg-transparent text-xs text-[#20262E] placeholder-[#9AA2AC] focus:outline-none"
             />
             <button
               type="submit"
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              className="rounded-xl bg-[#4F56DF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4148C6]"
             >
               Kirim
             </button>
           </form>
-        </aside>
-      ) : null}
+        )}
 
-      {/* Popover Pilihan Reaksi Emote */}
-      {showEmotes ? (
-        <div className="fixed bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-slate-700/80 bg-slate-900/95 px-3 py-2 shadow-2xl backdrop-blur-md">
-          {EMOTE_OPTIONS.map((opt) => (
+        {/* Emote Bar Popover */}
+        {showEmotes && (
+          <div className="pointer-events-auto absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3 py-2 text-[#20262E] shadow-xl backdrop-blur-md">
+            {emoteList.map((opt, idx) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => {
+                  triggerEmote(opt.key);
+                  setShowEmotes(false);
+                }}
+                className="flex flex-col items-center rounded-xl px-2 py-1 transition-colors duration-150 hover:bg-[#F1F3F5]"
+              >
+                <span className="text-lg">{opt.icon}</span>
+                <span className="text-[9px] text-[#747D89] tabular-nums">[{idx + 1}]</span>
+              </button>
+            ))}
+            <div className="mx-1 h-7 w-px bg-[#E7E9ED]" />
             <button
-              key={opt.key}
               type="button"
-              onClick={() => triggerEmote(opt.key)}
-              className="flex flex-col items-center rounded-xl px-2.5 py-1.5 transition hover:bg-slate-800"
+              onClick={() => {
+                setDancing((d) => {
+                  const next = !d;
+                  socketRef.current?.emit("player:state", { dancing: next });
+                  return next;
+                });
+              }}
+              className={`rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                dancing ? "bg-[#4F56DF] text-white" : "hover:bg-[#F1F3F5]"
+              }`}
+              title="Dance (Z)"
             >
-              <span className="text-lg">{opt.icon}</span>
-              <span className="text-[10px] text-slate-300">{opt.label}</span>
+              💃 Dance
             </button>
-          ))}
-        </div>
-      ) : null}
-
-      {/* Floating Bottom Dock (desain original terinspirasi konsep bar bawah) */}
-      <footer className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-slate-700/70 bg-slate-900/92 px-3 py-2 shadow-2xl backdrop-blur-md">
-        <div className="flex items-center gap-2 rounded-xl bg-slate-800/90 py-1 pr-2.5 pl-1.5">
-          <div className="relative">
-            <MiniAvatar avatar={avatar} size={28} />
-            <span
-              className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-900 ${STATUS_DOT[status]}`}
-            />
-          </div>
-          <div className="leading-tight">
-            <p className="max-w-[96px] truncate text-[11px] font-bold text-white">
-              {user.displayName}
-            </p>
-            <select
-              aria-label="Status kehadiran"
-              value={status}
-              onChange={(e) =>
-                handleStatusChange(e.target.value as PlayerStatus)
-              }
-              className="bg-transparent text-[10px] font-medium text-slate-300 focus:outline-none"
+            <button
+              type="button"
+              onClick={() => socketRef.current?.emit("player:confetti")}
+              className="rounded-xl px-2.5 py-1.5 text-xs font-medium hover:bg-[#F1F3F5]"
+              title="Confetti (F)"
             >
-              <option value="available" className="bg-slate-900">
-                Available
-              </option>
-              <option value="busy" className="bg-slate-900">
-                Busy
-              </option>
-              <option value="away" className="bg-slate-900">
-                Away
-              </option>
-              <option value="in_meeting" className="bg-slate-900">
-                In meeting
-              </option>
-            </select>
+              🎉 Confetti
+            </button>
           </div>
-        </div>
+        )}
 
-        <span className="h-5 w-px bg-slate-700" />
+        {/* Status & Profile Popover */}
+        {showStatusMenu && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute bottom-20 left-1/2 z-30 w-60 -translate-x-52 rounded-2xl border border-[#E7E9ED] bg-white p-2.5 text-xs text-[#20262E] shadow-xl"
+          >
+            <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[#747D89]">
+              Status Kehadiran
+            </p>
+            <div className="space-y-0.5">
+              {STATUS_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    handleStatusChange(opt.value);
+                    setShowStatusMenu(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition-colors duration-150 ${
+                    status === opt.value
+                      ? "bg-[#4F56DF]/10 font-semibold text-[#4F56DF]"
+                      : "hover:bg-[#F1F3F5]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className={`h-2 w-2 rounded-full ${opt.dot}`} />
+                    {opt.label}
+                  </span>
+                  {status === opt.value && <Check className="h-3.5 w-3.5" />}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 space-y-0.5 border-t border-[#E7E9ED] pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStatusMenu(false);
+                  setActiveModal("profile");
+                }}
+                className="flex w-full items-center rounded-xl px-2.5 py-1.5 text-left text-[#20262E] hover:bg-[#F1F3F5]"
+              >
+                Edit Profil &amp; Status Kustom
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStatusMenu(false);
+                  setActiveModal("avatar");
+                }}
+                className="flex w-full items-center rounded-xl px-2.5 py-1.5 text-left text-[#20262E] hover:bg-[#F1F3F5]"
+              >
+                Edit Avatar &amp; Skin 16×16
+              </button>
+            </div>
+          </div>
+        )}
 
-        <button
-          type="button"
-          onClick={() => setShowMinimap((v) => !v)}
-          className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-            showMinimap
-              ? "bg-slate-700 text-white"
-              : "text-slate-200 hover:bg-slate-800 hover:text-white"
-          }`}
-        >
-          Peta
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowEmotes((v) => !v)}
-          className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-            showEmotes
-              ? "bg-slate-700 text-white"
-              : "text-slate-200 hover:bg-slate-800 hover:text-white"
-          }`}
-        >
-          Reaksi
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowChat((v) => !v)}
-          className={`relative rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
-            showChat
-              ? "bg-slate-700 text-white"
-              : "text-slate-200 hover:bg-slate-800 hover:text-white"
-          }`}
-        >
-          Chat
-          {unreadChat > 0 ? (
-            <span className="ml-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-              {unreadChat}
-            </span>
-          ) : null}
-        </button>
+        {/* More Menu Popover */}
+        {showMoreMenu && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute bottom-20 left-1/2 z-30 w-64 translate-x-10 rounded-2xl border border-[#E7E9ED] bg-white p-2.5 text-xs text-[#20262E] shadow-xl"
+          >
+            <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[#747D89]">
+              Opsi Ruang &amp; Utilitas
+            </p>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => setQuietMode((q) => !q)}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <span className="flex items-center gap-2">
+                  <Volume2 className="h-3.5 w-3.5 text-[#4F56DF]" />
+                  Quiet Mode (1 tile)
+                </span>
+                <span className="text-[10px] text-[#747D89]">{quietMode ? "Aktif" : "Mati"}</span>
+              </button>
 
-        <span className="h-5 w-px bg-slate-700" />
+              <button
+                type="button"
+                onClick={() => setAutoListen((a) => !a)}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="h-3.5 w-3.5 text-[#20A46B]" />
+                  Auto-listen Percakapan
+                </span>
+                <span className="text-[10px] text-[#747D89]">{autoListen ? "Aktif" : "Chime"}</span>
+              </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveModal("avatar")}
-          className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white"
-        >
-          Avatar
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveModal("shop")}
-          className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-slate-800 hover:text-amber-200"
-        >
-          Toko
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveModal("quests")}
-          className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white"
-        >
-          Misi
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveModal("quiz")}
-          className="rounded-xl bg-emerald-600/90 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
-        >
-          Kuis
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveModal("leaderboard")}
-          className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white"
-        >
-          Peringkat
-        </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGhostMode((g) => {
+                    const next = !g;
+                    socketRef.current?.emit("player:state", { ghostMode: next });
+                    return next;
+                  });
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <span className="flex items-center gap-2">
+                  <Ghost className="h-3.5 w-3.5 text-[#747D89]" />
+                  Ghost Mode (Ctrl+G)
+                </span>
+                <span className="text-[10px] text-[#747D89]">{ghostMode ? "Aktif" : "Mati"}</span>
+              </button>
 
-        <span className="h-5 w-px bg-slate-700" />
+              <button
+                type="button"
+                onClick={() => {
+                  setGoKart((k) => {
+                    const next = !k;
+                    socketRef.current?.emit("player:state", { goKart: next });
+                    return next;
+                  });
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <span className="flex items-center gap-2">
+                  <Compass className="h-3.5 w-3.5 text-amber-500" />
+                  Go-kart (Shift)
+                </span>
+                <span className="text-[10px] text-[#747D89]">{goKart ? "Aktif" : "Mati"}</span>
+              </button>
 
-        <div className="flex items-center gap-1">
+              <div className="my-1.5 h-px bg-[#E7E9ED]" />
+
+              <button
+                type="button"
+                onClick={() => setSmartStatusEnabled((s) => !s)}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <span className="flex items-center gap-2">
+                  <Calendar className="h-3.5 w-3.5 text-[#4F56DF]" />
+                  Smart Status (Kalender)
+                </span>
+                <span className="text-[10px] text-[#747D89]">
+                  {smartStatusEnabled ? "Aktif" : "Mati"}
+                </span>
+              </button>
+
+              {user.role === "ADMIN" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateOfficeSettings({
+                        teamAreaAllHear: !officeSettings.teamAreaAllHear,
+                      })
+                    }
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Users className="h-3.5 w-3.5 text-[#20A46B]" />
+                      Area Tim Saling Mendengar
+                    </span>
+                    <span className="text-[10px] text-[#747D89]">
+                      {officeSettings.teamAreaAllHear ? "Aktif" : "Mati"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateOfficeSettings({
+                        autoLockDesks: !officeSettings.autoLockDesks,
+                      })
+                    }
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Lock className="h-3.5 w-3.5 text-amber-500" />
+                      Kunci Otomatis Meja
+                    </span>
+                    <span className="text-[10px] text-[#747D89]">
+                      {officeSettings.autoLockDesks ? "Aktif" : "Mati"}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center justify-between px-2.5 py-1">
+                    <span className="flex items-center gap-2 text-[#747D89]">
+                      <Shield className="h-3.5 w-3.5" />
+                      Akses Tamu
+                    </span>
+                    <select
+                      aria-label="Kebijakan akses tamu"
+                      value={officeSettings.guestPolicy}
+                      onChange={(e) =>
+                        void updateOfficeSettings({
+                          guestPolicy: e.target.value as "REQUEST" | "LINK_ONLY" | "CLOSED",
+                        })
+                      }
+                      className="rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] px-2 py-1 text-[11px] text-[#20262E] focus:outline-none"
+                    >
+                      <option value="REQUEST">Minta Izin</option>
+                      <option value="LINK_ONLY">Tautan Rapat</option>
+                      <option value="CLOSED">Ditutup</option>
+                    </select>
+                  </div>
+                </>
+              )}
+
+              <div className="my-1.5 h-px bg-[#E7E9ED]" />
+
+              <div className="flex items-center justify-between px-2.5 py-1">
+                <span className="flex items-center gap-2 text-[#747D89]">
+                  <Eye className="h-3.5 w-3.5" />
+                  Tampilan
+                </span>
+                <select
+                  aria-label="Mode tampilan"
+                  value={viewMode}
+                  onChange={(e) => setViewMode(e.target.value as ViewMode)}
+                  className="rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] px-2 py-1 text-[11px] text-[#20262E] focus:outline-none"
+                >
+                  <option value="auto">Auto</option>
+                  <option value="immersive">Immersive</option>
+                  <option value="simplified">Simplified</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between px-2.5 py-1">
+                <span className="flex items-center gap-2 text-[#747D89]">
+                  <Music className="h-3.5 w-3.5" />
+                  Musik
+                </span>
+                <select
+                  aria-label="Musik latar"
+                  value={bgMusic}
+                  onChange={(e) => {
+                    const track = e.target.value as BackgroundMusicTrack;
+                    setBgMusic(track);
+                    socketRef.current?.emit("music:set", { track });
+                  }}
+                  className="rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] px-2 py-1 text-[11px] text-[#20262E] focus:outline-none"
+                >
+                  <option value="none">Mati</option>
+                  <option value="soft_ambience">Soft Ambience</option>
+                  <option value="lofi_chill">Lofi Chill</option>
+                  <option value="simple_energy">Simple Energy</option>
+                </select>
+              </div>
+
+              <div className="my-1.5 h-px bg-[#E7E9ED]" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoSeq((s) => s + 1);
+                  setShowMoreMenu(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <Camera className="h-3.5 w-3.5 text-[#747D89]" />
+                Photo Mode (Unduh PNG)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMiniMode(true);
+                  setShowMoreMenu(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <Minimize2 className="h-3.5 w-3.5 text-[#747D89]" />
+                Mini Mode (Ctrl+M)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setRoomId("lobby");
+                  setSnapToSelfSeq((s) => s + 1);
+                  setFollowUserId(null);
+                  setShowMoreMenu(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
+              >
+                <Home className="h-3.5 w-3.5 text-[#747D89]" />
+                Kembali ke Lobby
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 4. BOTTOM COMMUNICATION DOCK (Floating Light Pill, Premium & Compact) */}
+        <footer
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-[#E7E9ED] bg-white/95 px-2.5 py-1.5 text-[#20262E] shadow-lg backdrop-blur-md"
+        >
+          {/* User Profile & Status Pill */}
           <button
             type="button"
-            aria-label="Perkecil tampilan"
-            onClick={() =>
-              setZoom((z) => Math.max(0.75, Number((z - 0.15).toFixed(2))))
-            }
-            className="rounded-lg bg-slate-800 px-2 py-1 text-xs font-bold text-slate-200 hover:bg-slate-700"
+            onClick={() => {
+              setShowStatusMenu((v) => !v);
+              setShowMoreMenu(false);
+            }}
+            className="flex items-center gap-2 rounded-xl bg-[#F7F8FA] py-1 pr-2.5 pl-1.5 transition-colors duration-150 hover:bg-[#F1F3F5]"
+            title="Ubah status & profil"
           >
-            −
+            <div className="relative">
+              <MiniAvatar avatar={avatar} size={26} />
+              <span
+                className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${STATUS_DOT[status]}`}
+              />
+            </div>
+            <div className="text-left leading-tight">
+              <p className="max-w-[84px] truncate text-[11px] font-semibold text-[#20262E]">
+                {user.displayName}
+              </p>
+              <p className="text-[10px] text-[#747D89]">{activeStatusLabel}</p>
+            </div>
+            <ChevronUp className="h-3.5 w-3.5 text-[#9AA2AC]" />
           </button>
-          <span className="w-10 text-center text-[11px] font-medium text-slate-300">
+
+          {smartSuggestion && (
+            <button
+              type="button"
+              onClick={() => {
+                handleStatusChange("in_focus");
+                setSmartSuggestion(null);
+              }}
+              className="rounded-xl bg-[#4F56DF]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#4F56DF] hover:bg-[#4F56DF]/15"
+              title="Smart Status dari Kalender"
+            >
+              {smartSuggestion}
+            </button>
+          )}
+
+          <div className="mx-0.5 h-6 w-px bg-[#E7E9ED]" />
+
+          {/* Mic Toggle */}
+          <button
+            type="button"
+            onClick={() => void handleToggleMedia("mic")}
+            title="Mikrofon (Ctrl/Cmd + Shift + D)"
+            className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+              micOn
+                ? "bg-[#20A46B] text-white hover:bg-[#1B8E5C]"
+                : "bg-[#E25C65]/12 text-[#E25C65] hover:bg-[#E25C65]/20"
+            }`}
+          >
+            {micOn ? <Mic className="h-4 w-4" strokeWidth={1.85} /> : <MicOff className="h-4 w-4" strokeWidth={1.85} />}
+            <span className="hidden sm:inline">{micOn ? "Mic On" : "Muted"}</span>
+          </button>
+
+          {/* Camera Toggle */}
+          <button
+            type="button"
+            onClick={() => void handleToggleMedia("cam")}
+            title="Kamera"
+            className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+              camOn
+                ? "bg-[#20A46B] text-white hover:bg-[#1B8E5C]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            {camOn ? <Video className="h-4 w-4" strokeWidth={1.85} /> : <VideoOff className="h-4 w-4" strokeWidth={1.85} />}
+            <span className="hidden sm:inline">{camOn ? "Cam On" : "Cam"}</span>
+          </button>
+
+          {/* Raise Hand */}
+          <button
+            type="button"
+            onClick={() => {
+              setHandRaised((h) => {
+                const next = !h;
+                socketRef.current?.emit("player:state", { handRaised: next });
+                return next;
+              });
+            }}
+            title="Angkat Tangan"
+            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+              handRaised
+                ? "bg-amber-400 text-[#20262E]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            <Hand className="h-4 w-4" strokeWidth={1.85} />
+          </button>
+
+          {/* Emotes & Dance */}
+          <button
+            type="button"
+            onClick={() => setShowEmotes((v) => !v)}
+            title="Ekspresi, Dance & Confetti"
+            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+              showEmotes
+                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            <Smile className="h-4 w-4" strokeWidth={1.85} />
+          </button>
+
+          {/* Quick Chat (/) */}
+          <button
+            type="button"
+            onClick={() => setQuickChatOpen((v) => !v)}
+            title="Chat Sekitar (/)"
+            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+              quickChatOpen
+                ? "bg-[#20A46B]/15 text-[#20A46B]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            <MessageSquare className="h-4 w-4" strokeWidth={1.85} />
+          </button>
+
+          {/* More Menu */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowMoreMenu((v) => !v);
+              setShowStatusMenu(false);
+            }}
+            title="Opsi lainnya"
+            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
+              showMoreMenu
+                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            <MoreHorizontal className="h-4 w-4" strokeWidth={1.85} />
+          </button>
+
+          <div className="mx-0.5 h-6 w-px bg-[#E7E9ED]" />
+
+          {/* Leave / Return to Space Launcher */}
+          <Link
+            href="/"
+            title="Keluar ke Peluncur Ruang"
+            aria-label="Keluar ke Peluncur Ruang"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-[#E25C65] transition-[background-color,transform] duration-150 hover:bg-[#E25C65]/12 active:scale-[0.96]"
+          >
+            <LogOut className="h-4 w-4" strokeWidth={1.85} />
+          </Link>
+        </footer>
+
+        {/* 5. FLOATING VERTICAL MAP CONTROLS (Kanan Bawah, Compact & Light) */}
+        <div className="pointer-events-auto absolute right-4 bottom-4 z-20 flex flex-col items-center gap-1 rounded-2xl border border-[#E7E9ED] bg-white/95 p-1.5 text-[#20262E] shadow-md backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => setShowMinimap((v) => !v)}
+            title="Tampilkan / Sembunyikan Peta Mini"
+            aria-label="Peta Mini"
+            className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors duration-150 ${
+              showMinimap
+                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
+                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            }`}
+          >
+            <MapIcon className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSnapToSelfSeq((s) => s + 1)}
+            title="Fokus ke Lokasi Saya (Ctrl/Cmd + L)"
+            aria-label="Fokus ke Lokasi Saya"
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+          >
+            <Crosshair className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+
+          <div className="my-0.5 h-px w-5 bg-[#E7E9ED]" />
+
+          <button
+            type="button"
+            aria-label="Perbesar"
+            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+          <span className="text-[10px] font-semibold text-[#747D89] tabular-nums">
             {Math.round(zoom * 100)}%
           </span>
           <button
             type="button"
-            aria-label="Perbesar tampilan"
-            onClick={() =>
-              setZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))
-            }
-            className="rounded-lg bg-slate-800 px-2 py-1 text-xs font-bold text-slate-200 hover:bg-slate-700"
+            aria-label="Perkecil"
+            onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
           >
-            +
+            <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         </div>
-      </footer>
 
-      {activeModal === "avatar" ? (
+        {/* Floating Minimap (di kiri kontrol kanan bawah) */}
+        {showMinimap && roomData && (
+          <OfficeMinimap
+            roomData={roomData}
+            players={players}
+            selfUserId={user.id}
+            proximityRadius={quietMode ? 1 : 5}
+            nearbyUserIds={nearbyPlayers.map((p) => p.userId)}
+            onClose={() => setShowMinimap(false)}
+          />
+        )}
+
+        {followUserId && (
+          <div className="pointer-events-auto absolute bottom-20 left-4 z-20 flex items-center gap-2 rounded-xl border border-[#E7E9ED] bg-white/95 px-3 py-1.5 text-xs font-semibold text-[#20262E] shadow-md backdrop-blur-md">
+            <span>Sedang mengikuti rekan</span>
+            <button
+              type="button"
+              onClick={() => setFollowUserId(null)}
+              className="rounded-lg bg-[#4F56DF] px-2 py-0.5 text-[10px] text-white"
+            >
+              Berhenti
+            </button>
+          </div>
+        )}
+      </main>
+
+      {/* Right-click Avatar Context Menu */}
+      {contextMenu && (
+        <div
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="fixed z-50 w-52 rounded-2xl border border-[#E7E9ED] bg-white p-1.5 text-xs text-[#20262E] shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="border-b border-[#E7E9ED] px-2.5 py-1.5 font-semibold text-[#4F56DF]">
+            {contextMenu.player.displayName}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setFollowUserId(contextMenu.player.userId);
+              setContextMenu(null);
+            }}
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-[#F1F3F5]"
+          >
+            Ikuti (Follow)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              walkCounterRef.current += 1;
+              setWalkToTarget({
+                x: Math.round(contextMenu.player.x),
+                y: Math.round(contextMenu.player.y),
+                seq: walkCounterRef.current,
+              });
+              setMicOn(true);
+              setContextMenu(null);
+            }}
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-[#F1F3F5]"
+          >
+            Go To (Dekati &amp; Unmute)
+          </button>
+          <button
+            type="button"
+            onClick={() => sendSocialRequest(contextMenu.player.userId, "wave")}
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-[#F1F3F5]"
+          >
+            Wave (Sapa)
+          </button>
+          <button
+            type="button"
+            onClick={() => sendSocialRequest(contextMenu.player.userId, "meet_invite")}
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-[#F1F3F5]"
+          >
+            Meet (Ajak Rapat Instan)
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              sendSocialRequest(
+                contextMenu.player.userId,
+                currentZoneId ? "request_join" : "request_lead",
+              )
+            }
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-[#F1F3F5]"
+          >
+            {currentZoneId ? "Request to join me" : "Request to lead"}
+          </button>
+          <button
+            type="button"
+            onClick={() => sendSocialRequest(contextMenu.player.userId, "invite_join")}
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-[#F1F3F5]"
+          >
+            Invite to join me
+          </button>
+          {(user.role === "ADMIN" || user.role === "MODERATOR") && (
+            <button
+              type="button"
+              onClick={() => {
+                const isSpot = spotlightUsers.includes(contextMenu.player.userId);
+                socketRef.current?.emit("spotlight:toggle", {
+                  targetUserId: contextMenu.player.userId,
+                  active: !isSpot,
+                });
+                setContextMenu(null);
+              }}
+              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-amber-600 hover:bg-[#F1F3F5]"
+            >
+              {spotlightUsers.includes(contextMenu.player.userId)
+                ? "Hapus Spotlight"
+                : "Sorot Spotlight"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Search Command Palette */}
+      {showSearch && (
+        <CommandPalette
+          players={players}
+          rooms={rooms}
+          roomData={roomData}
+          selfUserId={user.id}
+          onLocatePlayer={(p) => {
+            locateCounterRef.current += 1;
+            setLocateTarget({ x: p.x, y: p.y, seq: locateCounterRef.current });
+          }}
+          onWalkToZone={(x, y, name) => {
+            walkCounterRef.current += 1;
+            setWalkToTarget({ x, y, seq: walkCounterRef.current });
+            setBanner(`Berjalan ke ${name}...`);
+          }}
+          onSwitchRoom={(slug) => {
+            setChatMessages([]);
+            setRoomId(slug);
+          }}
+          onClose={() => setShowSearch(false)}
+        />
+      )}
+
+      {/* Modals */}
+      {activeModal === "avatar" && (
         <AvatarModal
           initialAvatar={avatar}
           onClose={() => setActiveModal(null)}
@@ -725,32 +3091,94 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
             socketRef.current?.emit("player:avatar:refresh");
           }}
         />
-      ) : null}
+      )}
 
-      {activeModal === "quests" ? (
+      {activeModal === "quests" && (
         <QuestsModal
           onClose={() => setActiveModal(null)}
           onCoinsUpdated={() => void refreshCoins()}
         />
-      ) : null}
+      )}
 
-      {activeModal === "quiz" ? (
+      {activeModal === "quiz" && (
         <QuizModal
           onClose={() => setActiveModal(null)}
           onCoinsUpdated={() => void refreshCoins()}
         />
-      ) : null}
+      )}
 
-      {activeModal === "leaderboard" ? (
+      {activeModal === "leaderboard" && (
         <LeaderboardModal onClose={() => setActiveModal(null)} />
-      ) : null}
+      )}
 
-      {activeModal === "shop" ? (
+      {activeModal === "shop" && (
         <ShopModal
           onClose={() => setActiveModal(null)}
           onPurchased={() => void refreshCoins()}
         />
-      ) : null}
+      )}
+
+      {(activeModal === "profile" ||
+        activeModal === "desk" ||
+        activeModal === "notes") && (
+        <DeskProfileModal
+          initialTab={activeModal}
+          selfUserId={user.id}
+          selfRole={user.role}
+          roomId={activeRoomDbId}
+          selectedDeskId={selectedDeskId}
+          availableDeskIds={availableDeskIds}
+          theme={theme}
+          onThemeChange={setTheme}
+          onProfileSaved={(prof) => {
+            if (prof.appStatus) setAppStatus(prof.appStatus);
+            if (prof.spotifyTrack !== undefined) setSpotifyTrack(prof.spotifyTrack);
+            socketRef.current?.emit("player:status", {
+              status,
+              customStatusEmoji: prof.customStatusEmoji,
+              customStatusText: prof.customStatusText,
+              appStatus: prof.appStatus ?? appStatus,
+              spotifyTrack: prof.spotifyTrack,
+            });
+          }}
+          onDesksUpdated={() => void refreshDesks(activeRoomDbId, roomData)}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === "calendar" && (
+        <CalendarIntegrationsModal
+          rooms={rooms}
+          spotifyTrack={spotifyTrack}
+          onUpdateSpotify={(track) => {
+            setSpotifyTrack(track);
+            void fetch("/api/me/profile", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ spotifyTrack: track || null }),
+            });
+            socketRef.current?.emit("player:status", {
+              status,
+              spotifyTrack: track || null,
+            });
+          }}
+          onTakeMeToRoom={(rId) => setRoomId(rId)}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {(activeModal === "whiteboard" ||
+        activeModal === "board_game" ||
+        activeModal === "info_board" ||
+        activeModal === "custom_embed") && (
+        <InteractiveObjectsModal
+          kind={activeModal as InteractiveObjectKind}
+          socket={socketRef.current}
+          selfRole={user.role}
+          initialCustomUrl={embedUrl}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
     </div>
   );
 }
