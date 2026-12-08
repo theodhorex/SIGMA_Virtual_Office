@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { LAST_ACTIVITY_STORAGE_KEY } from "@/components/idle-logout-watcher";
 
 export function LogoutButton() {
   const router = useRouter();
@@ -10,6 +11,11 @@ export function LogoutButton() {
   async function handleLogout() {
     setLoading(true);
     try {
+      try {
+        window.localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+      } catch {
+        // Abaikan
+      }
       await fetch("/api/auth/logout", { method: "POST" });
       router.push("/login");
       router.refresh();

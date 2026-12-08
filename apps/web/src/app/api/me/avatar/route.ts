@@ -25,6 +25,7 @@ export async function GET() {
       top: config.top,
       bottom: config.bottom,
       accessory: config.accessory ?? "none",
+      customSkin: config.customSkin ?? null,
     },
   });
 }
@@ -82,6 +83,7 @@ export async function PUT(request: NextRequest) {
       top: parsed.data.top,
       bottom: parsed.data.bottom,
       accessory: parsed.data.accessory,
+      customSkin: parsed.data.customSkin ?? null,
     },
     create: {
       userId: auth.user.id,
@@ -90,6 +92,7 @@ export async function PUT(request: NextRequest) {
       top: parsed.data.top,
       bottom: parsed.data.bottom,
       accessory: parsed.data.accessory,
+      customSkin: parsed.data.customSkin ?? null,
     },
   });
 
@@ -100,6 +103,7 @@ export async function PUT(request: NextRequest) {
       top: saved.top,
       bottom: saved.bottom,
       accessory: saved.accessory ?? "none",
+      customSkin: saved.customSkin ?? null,
     },
   });
 }

@@ -11,7 +11,7 @@ import {
 } from "@virtual-office/shared";
 
 const BCRYPT_COST = 12;
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 hari
+const SESSION_TTL_SECONDS = 60 * 60 * 24; // 24 jam tidak aktif -> kedaluwarsa
 
 function getAuthSecret(): Uint8Array {
   const secret =
@@ -65,7 +65,10 @@ export async function verifySessionToken(
     const { payload } = await jwtVerify(token, getAuthSecret());
     if (
       typeof payload.sub !== "string" ||
-      (payload.role !== "MEMBER" && payload.role !== "ADMIN")
+      (payload.role !== "MEMBER" &&
+        payload.role !== "ADMIN" &&
+        payload.role !== "MAPMAKER" &&
+        payload.role !== "MODERATOR")
     ) {
       return null;
     }
@@ -88,6 +91,23 @@ export async function signRealtimeToken(user: {
     .setSubject(user.id)
     .setIssuedAt()
     .setExpirationTime(`${REALTIME_TOKEN_TTL_SECONDS}s`)
+    .sign(getRealtimeSecret());
+}
+
+export async function signGuestMeetingToken(guest: {
+  participantId: string;
+  displayName: string;
+  meetingCode: string;
+}): Promise<string> {
+  return new SignJWT({
+    displayName: guest.displayName,
+    role: "GUEST",
+    meetingCode: guest.meetingCode,
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(`guest:${guest.participantId}`)
+    .setIssuedAt()
+    .setExpirationTime("2h")
     .sign(getRealtimeSecret());
 }
 
