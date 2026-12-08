@@ -259,11 +259,32 @@ function buildFokusPrivat(): RoomData {
   const objects: RoomData["objects"] = [];
   const zones: RoomData["zones"] = [];
 
-  // 12 ruang fokus berpintu (6 baris atas, 6 baris bawah) masing-masing 1 meja + 1 kursi
+  const customTileColors: NonNullable<RoomData["customTileColors"]> = {};
+
+  function tint(x: number, y: number, width: number, height: number, color: string) {
+    for (let row = y; row < y + height; row++) {
+      for (let col = x; col < x + width; col++) customTileColors[`${col},${row}`] = color;
+    }
+  }
+
+  function furnish(type: string, x: number, y: number, solid = true) {
+    objects.push({ id: `fp-${type}-${x}-${y}`, type, x, y, solid, rotation: 0 });
+  }
+
+  tint(1, 1, 42, 28, "#ca956b");
+  tint(2, 8, 40, 2, "#eacb9e");
+  tint(2, 20, 40, 2, "#eacb9e");
+
+  // Bilik kaca dan karpet lembut mengapit taman tengah.
   for (let i = 0; i < 6; i++) {
     const rx = 2 + i * 6;
     fillRectFloor(floor, w, rx, 2, 5, 6, 3);
+    tint(rx + 1, 3, 3, 4, i % 2 ? "#88a3aa" : "#7ca489");
     drawRoomBox(wall, w, rx, 2, 5, 6, [{ x: rx + 2, y: 7 }]);
+    wall[7 * w + rx + 1] = 2;
+    wall[7 * w + rx + 3] = 2;
+    furnish("plant_pot", rx + 1, 3);
+    furnish("wall_art_wave", rx + 3, 3, false);
     zones.push({
       id: `fp-top-${i + 1}`,
       type: "private",
@@ -278,7 +299,11 @@ function buildFokusPrivat(): RoomData {
 
     const by = 22;
     fillRectFloor(floor, w, rx, by, 5, 6, 3);
+    tint(rx + 1, by + 1, 3, 4, i % 2 ? "#7ca489" : "#88a3aa");
     drawRoomBox(wall, w, rx, by, 5, 6, [{ x: rx + 2, y: by }]);
+    wall[by * w + rx + 1] = 2;
+    wall[by * w + rx + 3] = 2;
+    furnish("plant_pot", rx + 3, by + 4);
     zones.push({
       id: `fp-bot-${i + 1}`,
       type: "private",
@@ -292,16 +317,57 @@ function buildFokusPrivat(): RoomData {
     addDeskWithChair(objects, `fp-b${i}`, rx + 2, by + 2, 1, "desk_clean");
   }
 
-  // Taman tengah
+  // Teras kopi, taman koi, dan lounge di sisi barat.
   fillRectFloor(floor, w, 4, 11, 16, 8, 2);
-  objects.push(
-    { id: "fp-koi", type: "koi_pond", x: 10, y: 13, rotation: 0, solid: true },
-    { id: "fp-tree", type: "tree", x: 6, y: 14, rotation: 0, solid: true },
-  );
+  tint(4, 11, 16, 8, "#91b578");
+  fillRectFloor(floor, w, 4, 11, 4, 7, 4);
+  tint(4, 11, 4, 7, "#d2c3a4");
+  fillRectFloor(floor, w, 8, 16, 8, 1, 7);
+  fillRectFloor(floor, w, 16, 13, 4, 6, 5);
+  tint(16, 13, 4, 6, "#537f77");
+  furnish("coffee_bar", 5, 12);
+  furnish("water_cooler", 6, 12);
+  furnish("round_table", 6, 15);
+  furnish("lounge_chair_wood", 6, 16, false);
+  furnish("bamboo", 4, 17);
+  furnish("koi_pond", 10, 13);
+  furnish("tree", 9, 12);
+  furnish("bamboo", 14, 12);
+  furnish("plant_pot", 9, 17);
+  furnish("plant_pot", 13, 17);
+  furnish("sofa_h", 16, 14);
+  furnish("sofa_h", 18, 14);
+  furnish("round_table", 17, 16);
+  furnish("beanbag", 18, 17, false);
+  furnish("bamboo", 19, 18);
+  furnish("desk_reception", 24, 10);
+  furnish("chair_green", 24, 11, false);
+  furnish("bookshelf", 25, 10);
+  furnish("plant_pot", 41, 12);
+  furnish("bamboo", 41, 18);
 
-  // 1 ruang rapat kanan tengah
+  fillRectFloor(floor, w, 39, 3, 4, 5, 5);
+  tint(39, 3, 4, 5, "#668a89");
+  furnish("aquarium", 40, 4);
+  furnish("sofa_h", 40, 6);
+  furnish("plant_pot", 42, 6);
+  fillRectFloor(floor, w, 39, 23, 4, 5, 5);
+  tint(39, 23, 4, 5, "#b79279");
+  furnish("bookshelf", 40, 24);
+  furnish("round_table", 40, 26);
+  furnish("lounge_chair_wood", 41, 26, false);
+  furnish("bamboo", 42, 27);
+
+  // Ruang rapat berbingkai kaca dengan tempat duduk di kedua sisi meja.
   fillRectFloor(floor, w, 26, 11, 14, 8, 6);
+  tint(27, 12, 12, 6, "#bfa687");
   drawRoomBox(wall, w, 26, 11, 14, 8, [{ x: 26, y: 15 }]);
+  for (let x = 28; x < 38; x++) wall[11 * w + x] = 2;
+  furnish("wall_art_mondrian", 32, 12, false);
+  furnish("bookshelf", 28, 12);
+  furnish("plant_pot", 37, 12);
+  furnish("bamboo", 38, 16);
+
   zones.push({
     id: "fp-meeting",
     type: "meeting_room",
@@ -313,8 +379,9 @@ function buildFokusPrivat(): RoomData {
     capacity: 8,
   });
   for (let mx = 31; mx <= 34; mx++) {
-    objects.push({ id: `fp-mt-${mx}`, type: "meeting_table", x: mx, y: 14, rotation: 0, solid: true });
-    objects.push({ id: `fp-mc-${mx}`, type: "chair_blue", x: mx, y: 15, rotation: 0, solid: false });
+    furnish("meeting_table", mx, 14);
+    furnish("chair_green", mx, 13, false);
+    furnish("chair_green", mx, 15, false);
   }
 
   return {
@@ -324,6 +391,7 @@ function buildFokusPrivat(): RoomData {
     zones,
     spawns: [{ x: 22, y: 15 }],
     portals: [],
+    customTileColors,
   };
 }
 
@@ -575,7 +643,7 @@ export const STUDIO_TEMPLATES: StudioTemplateMeta[] = [
   {
     id: "fokus-privat",
     name: "Fokus & Privat",
-    description: "12 bilik fokus berpintu, 1 ruang rapat, dan taman kolam koi tengah.",
+    description: "12 bilik fokus, ruang rapat kaca, taman koi, lounge, dan teras kopi.",
     capacity: 12,
     width: 44,
     height: 30,
