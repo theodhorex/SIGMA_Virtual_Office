@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { isPositionWalkable } from "@virtual-office/domain";
 import { StudioTemplateModal } from "@/components/studio-template-modal";
+import styles from "./studio.module.css";
 import {
   DEFAULT_AVATAR_CONFIG,
   TILE_SIZE,
@@ -817,18 +818,17 @@ export function StudioClient({ user }: StudioClientProps) {
   const selectedObj = roomData?.objects.find((o) => o.id === selectedObjectId) ?? null;
 
   return (
-    <div className="flex h-screen flex-col bg-[#F7F8FA] text-[#20262E]">
-      {/* Toolbar Atas ala Studio Editor */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E7E9ED] bg-white px-4 py-2.5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#4F56DF] text-white">
+    <div className={styles.studio}>
+      <header className={styles.header}>
+        <div className={styles.identity}>
+          <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#27624F] text-white">
             <Layers className="h-4 w-4" />
           </div>
           <div>
-            <h1 className="text-sm font-bold leading-tight text-[#20262E]">
+            <h1 className="text-sm font-bold leading-tight tracking-tight text-[#222E29] sm:text-base">
               Studio Tata Kelola Ruangan
             </h1>
-            <p className="text-[11px] text-[#747D89]">
+            <p className="text-[11px] text-[#52635A]">
               Editor: {user.displayName} ({user.role})
             </p>
           </div>
@@ -845,7 +845,7 @@ export function StudioClient({ user }: StudioClientProps) {
               }
               setSelectedSlug(nextSlug);
             }}
-            className="ml-2 rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] px-3 py-1.5 text-xs font-medium text-[#20262E] focus:outline-none"
+            className={styles.room}
           >
             {rooms.map((r) => (
               <option key={r.id} value={r.slug}>
@@ -855,16 +855,65 @@ export function StudioClient({ user }: StudioClientProps) {
           </select>
         </div>
 
-        {/* Kontrol Toolbar Tengah */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className={styles.actions}>
+          <button
+            type="button"
+            disabled={!roomData}
+            onClick={() => (previewMode ? exitPreviewMode() : enterPreviewMode())}
+            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-semibold disabled:opacity-50 ${
+              previewMode
+                ? "bg-[#27624F] text-white hover:bg-[#1D503F]"
+                : "border border-[#DCE3D9] bg-white text-[#222E29] hover:bg-[#E8EFE5]"
+            }`}
+          >
+            {previewMode ? (
+              <>
+                <Eye className="h-3.5 w-3.5" />
+                Kembali Edit (Esc)
+              </>
+            ) : (
+              <>
+                <Play className="h-3.5 w-3.5" />
+                Preview
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            disabled={publishing || !roomData || previewMode}
+            onClick={() => void handlePublish()}
+            className="flex items-center gap-1.5 rounded-xl bg-[#27624F] px-3.5 py-1.5 font-semibold text-white hover:bg-[#1D503F] disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {publishing ? "Menyimpan..." : "Simpan & Publikasikan"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                hasUnsavedChanges &&
+                !window.confirm("Ada perubahan belum disimpan. Yakin kembali ke kantor?")
+              ) {
+                return;
+              }
+              router.push("/office");
+            }}
+            className="rounded-xl border border-[#DCE3D9] bg-white px-3 py-1.5 font-medium text-[#222E29] hover:bg-[#E8EFE5]"
+          >
+            Kembali ke Kantor
+          </button>
+        </div>
+
+        <div role="group" aria-label="Alat denah" className={styles.tools}>
           <button
             type="button"
             onClick={() => setTool(IDLE_TOOL)}
+            aria-pressed={tool.mode === "select"}
             title="Pilih & Edit Objek (Esc)"
             className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium ${
               tool.mode === "select"
-                ? "bg-[#4F56DF] text-white"
-                : "border border-[#E7E9ED] bg-white text-[#20262E] hover:bg-[#F1F3F5]"
+                ? "bg-[#27624F] text-white"
+                : "border border-[#DCE3D9] bg-white text-[#222E29] hover:bg-[#E8EFE5]"
             }`}
           >
             <MousePointer2 className="h-3.5 w-3.5" />
@@ -873,23 +922,24 @@ export function StudioClient({ user }: StudioClientProps) {
           <button
             type="button"
             onClick={() => setTool({ mode: "erase" })}
+            aria-pressed={tool.mode === "erase"}
             title="Hapus Objek / Cat"
             className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium ${
               tool.mode === "erase"
                 ? "bg-[#E25C65] text-white"
-                : "border border-[#E7E9ED] bg-white text-[#20262E] hover:bg-[#F1F3F5]"
+                : "border border-[#DCE3D9] bg-white text-[#222E29] hover:bg-[#E8EFE5]"
             }`}
           >
             <Eraser className="h-3.5 w-3.5" />
             Hapus
           </button>
-          <div className="mx-1 h-5 w-px bg-[#E7E9ED]" />
+          <div className="mx-1 h-5 w-px bg-[#DCE3D9]" />
           <button
             type="button"
             onClick={handleUndo}
             disabled={history.length === 0}
             title="Urungkan (Undo)"
-            className="rounded-xl border border-[#E7E9ED] bg-white p-1.5 text-[#20262E] hover:bg-[#F1F3F5] disabled:opacity-40"
+            className="rounded-xl border border-[#DCE3D9] bg-white p-1.5 text-[#222E29] hover:bg-[#E8EFE5] disabled:opacity-40"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -898,7 +948,7 @@ export function StudioClient({ user }: StudioClientProps) {
             onClick={handleRedo}
             disabled={redoStack.length === 0}
             title="Ulangi (Redo)"
-            className="rounded-xl border border-[#E7E9ED] bg-white p-1.5 text-[#20262E] hover:bg-[#F1F3F5] disabled:opacity-40"
+            className="rounded-xl border border-[#DCE3D9] bg-white p-1.5 text-[#222E29] hover:bg-[#E8EFE5] disabled:opacity-40"
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
@@ -906,9 +956,9 @@ export function StudioClient({ user }: StudioClientProps) {
             type="button"
             onClick={() => setShowTemplates(true)}
             disabled={previewMode}
-            className="flex items-center gap-1 rounded-xl border border-[#E7E9ED] bg-white px-2.5 py-1.5 font-medium text-[#20262E] hover:bg-[#F1F3F5] disabled:opacity-40"
+            className="flex items-center gap-1 rounded-xl border border-[#DCE3D9] bg-white px-2.5 py-1.5 font-medium text-[#222E29] hover:bg-[#E8EFE5] disabled:opacity-40"
           >
-            <LayoutTemplate className="h-3.5 w-3.5 text-[#4F56DF]" />
+            <LayoutTemplate className="h-3.5 w-3.5 text-[#27624F]" />
             Template
           </button>
           <button
@@ -918,8 +968,8 @@ export function StudioClient({ user }: StudioClientProps) {
             title="Buat Ruangan (Drag Persegi)"
             className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium ${
               tool.mode === "place" && tool.catalogId === "build_room_drag"
-                ? "bg-[#4F56DF] text-white"
-                : "border border-[#E7E9ED] bg-white text-[#20262E] hover:bg-[#F1F3F5]"
+                ? "bg-[#27624F] text-white"
+                : "border border-[#DCE3D9] bg-white text-[#222E29] hover:bg-[#E8EFE5]"
             }`}
           >
             <SquareDashedBottom className="h-3.5 w-3.5" />
@@ -940,7 +990,7 @@ export function StudioClient({ user }: StudioClientProps) {
               URL.revokeObjectURL(url);
             }}
             title="Ekspor JSON Layout"
-            className="rounded-xl border border-[#E7E9ED] bg-white p-1.5 text-[#20262E] hover:bg-[#F1F3F5]"
+            className="rounded-xl border border-[#DCE3D9] bg-white p-1.5 text-[#222E29] hover:bg-[#E8EFE5]"
           >
             <Download className="h-3.5 w-3.5" />
           </button>
@@ -956,18 +1006,19 @@ export function StudioClient({ user }: StudioClientProps) {
               );
             }}
             title="Validasi Layout"
-            className="rounded-xl border border-[#E7E9ED] bg-white p-1.5 text-[#20A46B] hover:bg-[#F1F3F5]"
+            className="rounded-xl border border-[#DCE3D9] bg-white p-1.5 text-[#27624F] hover:bg-[#E8EFE5]"
           >
             <ShieldCheck className="h-3.5 w-3.5" />
           </button>
-          <div className="mx-1 h-5 w-px bg-[#E7E9ED]" />
+          <div className="mx-1 h-5 w-px bg-[#DCE3D9]" />
           <button
             type="button"
             onClick={() => setShowGrid((g) => !g)}
+            aria-pressed={showGrid}
             className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium ${
               showGrid
-                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
-                : "border border-[#E7E9ED] bg-white text-[#747D89]"
+                ? "bg-[#27624F]/10 text-[#27624F]"
+                : "border border-[#DCE3D9] bg-white text-[#52635A]"
             }`}
           >
             <Grid className="h-3.5 w-3.5" />
@@ -978,17 +1029,17 @@ export function StudioClient({ user }: StudioClientProps) {
             onClick={() => setBlueprintMode((b) => !b)}
             className={`rounded-xl px-2.5 py-1.5 font-medium ${
               blueprintMode
-                ? "bg-[#20262E] text-white"
-                : "border border-[#E7E9ED] bg-white text-[#20262E] hover:bg-[#F1F3F5]"
+                ? "bg-[#222E29] text-white"
+                : "border border-[#DCE3D9] bg-white text-[#222E29] hover:bg-[#E8EFE5]"
             }`}
           >
             {blueprintMode ? "Mode Pixel Art" : "Mode Denah"}
           </button>
-          <div className="flex items-center rounded-xl border border-[#E7E9ED] bg-white">
+          <div className="flex items-center rounded-xl border border-[#DCE3D9] bg-white">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-              className="p-1.5 text-[#747D89] hover:text-[#20262E]"
+              className="p-1.5 text-[#52635A] hover:text-[#222E29]"
               title="Perkecil"
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -999,7 +1050,7 @@ export function StudioClient({ user }: StudioClientProps) {
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
-              className="p-1.5 text-[#747D89] hover:text-[#20262E]"
+              className="p-1.5 text-[#52635A] hover:text-[#222E29]"
               title="Perbesar"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -1007,76 +1058,28 @@ export function StudioClient({ user }: StudioClientProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <button
-            type="button"
-            disabled={!roomData}
-            onClick={() => (previewMode ? exitPreviewMode() : enterPreviewMode())}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-semibold disabled:opacity-50 ${
-              previewMode
-                ? "bg-[#4F56DF] text-white hover:bg-[#4148C6]"
-                : "border border-[#E7E9ED] bg-white text-[#20262E] hover:bg-[#F1F3F5]"
-            }`}
-          >
-            {previewMode ? (
-              <>
-                <Eye className="h-3.5 w-3.5" />
-                Kembali Edit (Esc)
-              </>
-            ) : (
-              <>
-                <Play className="h-3.5 w-3.5" />
-                Preview
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            disabled={publishing || !roomData || previewMode}
-            onClick={() => void handlePublish()}
-            className="flex items-center gap-1.5 rounded-xl bg-[#20A46B] px-3.5 py-1.5 font-semibold text-white hover:bg-[#1B8E5C] disabled:opacity-50"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {publishing ? "Menyimpan..." : "Simpan & Publikasikan"}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (
-                hasUnsavedChanges &&
-                !window.confirm("Ada perubahan belum disimpan. Yakin kembali ke kantor?")
-              ) {
-                return;
-              }
-              router.push("/office");
-            }}
-            className="rounded-xl border border-[#E7E9ED] bg-white px-3 py-1.5 font-medium text-[#20262E] hover:bg-[#F1F3F5]"
-          >
-            Kembali ke Kantor
-          </button>
-        </div>
       </header>
 
       {statusMsg && (
-        <div className="border-b border-[#20A46B]/30 bg-[#20A46B]/10 px-4 py-2 text-xs font-medium text-[#166534]">
+        <div className="border-b border-[#27624F]/30 bg-[#27624F]/10 px-4 py-2 text-xs font-medium text-[#166534]">
           {statusMsg}
         </div>
       )}
 
       {/* Workspace Utama: Kanvas Kiri/Tengah + Panel Katalog Kanan */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className={styles.workspace}>
         {/* Kanvas Denah Pixel Art */}
         <section
           ref={scrollContainerRef}
-          className="relative flex-1 overflow-auto bg-[#EEF1F5] p-6"
+          className={styles.stage}
         >
           {previewMode && (
-            <div className="mb-3 inline-flex items-center gap-2 rounded-xl border border-[#4F56DF]/30 bg-white px-3 py-1.5 text-xs font-medium text-[#20262E] shadow-sm">
-              <span>Mode Preview (draft di memori): gunakan WASD atau tombol panah untuk berjalan, Esc untuk kembali edit.</span>
+            <div className="mb-3 inline-flex items-center gap-2 rounded-xl border border-[#27624F]/30 bg-white px-3 py-1.5 text-xs font-medium text-[#222E29] shadow-sm">
+              <span>Gunakan WASD atau tombol panah untuk berjalan. Tekan Esc untuk kembali mengedit.</span>
             </div>
           )}
           {roomData ? (
-            <div className="inline-block rounded-2xl border border-[#D8DCE3] bg-white p-3 shadow-sm">
+            <div className={styles.canvasFrame}>
               <canvas
                 ref={canvasRef}
                 onContextMenu={(e) => {
@@ -1182,22 +1185,22 @@ export function StudioClient({ user }: StudioClientProps) {
               />
             </div>
           ) : (
-            <div className="flex h-full items-center justify-center text-sm text-[#747D89]">
+            <div className="flex h-full items-center justify-center text-sm text-[#52635A]">
               Memuat denah ruangan...
             </div>
           )}
 
           {/* Bilah Inspektor Objek Terpilih */}
           {selectedObj && (
-            <div className="fixed bottom-5 left-6 z-20 flex flex-wrap items-center gap-3 rounded-2xl border border-[#E7E9ED] bg-white px-4 py-2.5 text-xs shadow-lg">
+            <div className="fixed bottom-5 left-6 z-20 flex flex-wrap items-center gap-3 rounded-2xl border border-[#DCE3D9] bg-white px-4 py-2.5 text-xs shadow-lg">
               <div>
-                <p className="font-semibold text-[#20262E]">{selectedObj.type}</p>
-                <p className="text-[11px] text-[#747D89]">
+                <p className="font-semibold text-[#222E29]">{selectedObj.type}</p>
+                <p className="text-[11px] text-[#52635A]">
                   Posisi ({selectedObj.x}, {selectedObj.y})
                 </p>
               </div>
               <label className="flex items-center gap-1.5">
-                <span className="text-[#747D89]">Warna:</span>
+                <span className="text-[#52635A]">Warna:</span>
                 <input
                   type="color"
                   value={selectedObj.color ?? customColor}
@@ -1209,7 +1212,7 @@ export function StudioClient({ user }: StudioClientProps) {
                       return draft;
                     });
                   }}
-                  className="h-6 w-8 cursor-pointer rounded border border-[#E7E9ED]"
+                  className="h-6 w-8 cursor-pointer rounded border border-[#DCE3D9]"
                 />
               </label>
               <button
@@ -1221,7 +1224,7 @@ export function StudioClient({ user }: StudioClientProps) {
                     return draft;
                   });
                 }}
-                className="rounded-lg border border-[#E7E9ED] px-2 py-1 text-[11px] hover:bg-[#F1F3F5]"
+                className="rounded-lg border border-[#DCE3D9] px-2 py-1 text-[11px] hover:bg-[#E8EFE5]"
               >
                 Reset Warna
               </button>
@@ -1234,7 +1237,7 @@ export function StudioClient({ user }: StudioClientProps) {
                     return draft;
                   });
                 }}
-                className="flex items-center gap-1 rounded-lg border border-[#E7E9ED] px-2 py-1 text-[11px] hover:bg-[#F1F3F5]"
+                className="flex items-center gap-1 rounded-lg border border-[#DCE3D9] px-2 py-1 text-[11px] hover:bg-[#E8EFE5]"
               >
                 <RotateCw className="h-3 w-3" />
                 Putar
@@ -1259,16 +1262,17 @@ export function StudioClient({ user }: StudioClientProps) {
 
         {/* Panel Katalog Kanan (disembunyikan saat mode Preview) */}
         {!previewMode && (
-          <aside className="flex w-[340px] shrink-0 flex-col border-l border-[#E7E9ED] bg-white">
+          <aside className={styles.catalog}>
           {/* Tab Katalog / Warna Kustom */}
-          <div className="grid grid-cols-2 border-b border-[#E7E9ED] bg-[#F7F8FA] p-1 text-xs">
+          <div className="grid grid-cols-2 border-b border-[#DCE3D9] bg-[#F4F6EF] p-1 text-xs">
             <button
               type="button"
               onClick={() => setRightTab("catalog")}
+              aria-pressed={rightTab === "catalog"}
               className={`flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold ${
                 rightTab === "catalog"
-                  ? "bg-white text-[#4F56DF] shadow-sm"
-                  : "text-[#747D89] hover:text-[#20262E]"
+                  ? "bg-white text-[#27624F] shadow-sm"
+                  : "text-[#52635A] hover:text-[#222E29]"
               }`}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -1277,10 +1281,11 @@ export function StudioClient({ user }: StudioClientProps) {
             <button
               type="button"
               onClick={() => setRightTab("color")}
+              aria-pressed={rightTab === "color"}
               className={`flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold ${
                 rightTab === "color"
-                  ? "bg-white text-[#4F56DF] shadow-sm"
-                  : "text-[#747D89] hover:text-[#20262E]"
+                  ? "bg-white text-[#27624F] shadow-sm"
+                  : "text-[#52635A] hover:text-[#222E29]"
               }`}
             >
               <Paintbrush className="h-3.5 w-3.5" />
@@ -1291,15 +1296,15 @@ export function StudioClient({ user }: StudioClientProps) {
           {rightTab === "catalog" && (
             <div className="flex min-h-0 flex-1 flex-col">
               {/* Pencarian & Filter Kategori */}
-              <div className="space-y-2 border-b border-[#E7E9ED] p-3">
+              <div className="space-y-2 border-b border-[#DCE3D9] p-3">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[#9AA2AC]" />
+                  <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[#687A6F]" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Cari furnitur, dekorasi, ubin..."
-                    className="w-full rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] py-1.5 pr-3 pl-8 text-xs focus:border-[#4F56DF] focus:outline-none"
+                    className="w-full rounded-xl border border-[#DCE3D9] bg-[#F4F6EF] py-1.5 pr-3 pl-8 text-xs focus:border-[#27624F] focus:outline-none"
                   />
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -1319,8 +1324,8 @@ export function StudioClient({ user }: StudioClientProps) {
                       onClick={() => setCategory(id)}
                       className={`rounded-lg px-2 py-1 text-[11px] font-medium ${
                         category === id
-                          ? "bg-[#4F56DF] text-white"
-                          : "bg-[#F1F3F5] text-[#747D89] hover:text-[#20262E]"
+                          ? "bg-[#27624F] text-white"
+                          : "bg-[#E8EFE5] text-[#52635A] hover:text-[#222E29]"
                       }`}
                     >
                       {label}
@@ -1329,13 +1334,13 @@ export function StudioClient({ user }: StudioClientProps) {
                 </div>
 
                 {category === "zones" && (
-                  <div className="space-y-1.5 rounded-xl bg-[#F7F8FA] p-2 text-[11px]">
+                  <div className="space-y-1.5 rounded-xl bg-[#F4F6EF] p-2 text-[11px]">
                     <input
                       type="text"
                       value={zoneName}
                       onChange={(e) => setZoneName(e.target.value)}
                       placeholder="Nama zona / ruang"
-                      className="w-full rounded-lg border border-[#E7E9ED] bg-white px-2 py-1"
+                      className="w-full rounded-lg border border-[#DCE3D9] bg-white px-2 py-1"
                     />
                     <div className="flex gap-1.5">
                       <input
@@ -1344,7 +1349,7 @@ export function StudioClient({ user }: StudioClientProps) {
                         max={50}
                         value={zoneCapacity}
                         onChange={(e) => setZoneCapacity(Number(e.target.value) || 4)}
-                        className="w-20 rounded-lg border border-[#E7E9ED] bg-white px-2 py-1"
+                        className="w-20 rounded-lg border border-[#DCE3D9] bg-white px-2 py-1"
                         title="Kapasitas maksimal"
                       />
                       <input
@@ -1352,7 +1357,7 @@ export function StudioClient({ user }: StudioClientProps) {
                         value={portalTarget}
                         onChange={(e) => setPortalTarget(e.target.value)}
                         placeholder="Slug target portal"
-                        className="flex-1 rounded-lg border border-[#E7E9ED] bg-white px-2 py-1"
+                        className="flex-1 rounded-lg border border-[#DCE3D9] bg-white px-2 py-1"
                       />
                     </div>
                   </div>
@@ -1370,8 +1375,8 @@ export function StudioClient({ user }: StudioClientProps) {
                       onClick={() => setTool((prev) => toggleCatalogTool(prev, item.id))}
                       className={`group relative flex flex-col items-center rounded-xl border p-2 text-center transition-all ${
                         isActive
-                          ? "border-[#4F56DF] bg-[#4F56DF]/8 ring-1 ring-[#4F56DF]"
-                          : "border-[#E7E9ED] bg-white hover:border-[#C7CED8] hover:bg-[#F7F8FA]"
+                          ? "border-[#27624F] bg-[#27624F]/8 ring-1 ring-[#27624F]"
+                          : "border-[#DCE3D9] bg-white hover:border-[#91A89A] hover:bg-[#F4F6EF]"
                       }`}
                     >
                       <PixelCatalogPreview
@@ -1379,7 +1384,7 @@ export function StudioClient({ user }: StudioClientProps) {
                         customColor={customColor}
                         applyColor={applyCustomColor}
                       />
-                      <span className="mt-1 line-clamp-2 text-[10px] font-medium leading-tight text-[#20262E]">
+                      <span className="mt-1 line-clamp-2 text-[10px] font-medium leading-tight text-[#222E29]">
                         {item.label}
                       </span>
                       {item.colorable && (
@@ -1401,28 +1406,28 @@ export function StudioClient({ user }: StudioClientProps) {
           {rightTab === "color" && (
             <div className="space-y-4 overflow-y-auto p-4 text-xs">
               <div>
-                <h2 className="font-semibold text-[#20262E]">Warna Kustom Ubin & Furnitur</h2>
-                <p className="mt-0.5 text-[11px] text-[#747D89]">
+                <h2 className="font-semibold text-[#222E29]">Warna Kustom Ubin & Furnitur</h2>
+                <p className="mt-0.5 text-[11px] text-[#52635A]">
                   Pilih warna bebas untuk mewarnai ubin lantai, kursi, sofa, meja, atau dekorasi.
                 </p>
               </div>
 
-              <div className="flex items-center gap-3 rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] p-3">
+              <div className="flex items-center gap-3 rounded-xl border border-[#DCE3D9] bg-[#F4F6EF] p-3">
                 <input
                   type="color"
                   aria-label="Pemilih warna kustom"
                   value={customColor}
                   onChange={(e) => setCustomColor(e.target.value)}
-                  className="h-10 w-14 cursor-pointer rounded-lg border border-[#E7E9ED] bg-white"
+                  className="h-10 w-14 cursor-pointer rounded-lg border border-[#DCE3D9] bg-white"
                 />
                 <div className="flex-1">
-                  <p className="font-semibold uppercase text-[#20262E]">{customColor}</p>
-                  <label className="mt-1 flex cursor-pointer items-center gap-2 text-[11px] text-[#747D89]">
+                  <p className="font-semibold uppercase text-[#222E29]">{customColor}</p>
+                  <label className="mt-1 flex cursor-pointer items-center gap-2 text-[11px] text-[#52635A]">
                     <input
                       type="checkbox"
                       checked={applyCustomColor}
                       onChange={(e) => setApplyCustomColor(e.target.checked)}
-                      className="rounded border-[#E7E9ED] text-[#4F56DF]"
+                      className="rounded border-[#DCE3D9] text-[#27624F]"
                     />
                     Terapkan otomatis saat menaruh item
                   </label>
@@ -1430,7 +1435,7 @@ export function StudioClient({ user }: StudioClientProps) {
               </div>
 
               <div>
-                <p className="mb-2 font-semibold text-[#747D89]">Palet Cepat</p>
+                <p className="mb-2 font-semibold text-[#52635A]">Palet Cepat</p>
                 <div className="grid grid-cols-5 gap-2">
                   {STUDIO_CUSTOM_PALETTE.map((hex) => (
                     <button
@@ -1440,7 +1445,7 @@ export function StudioClient({ user }: StudioClientProps) {
                       style={{ backgroundColor: hex }}
                       className={`flex h-8 items-center justify-center rounded-xl border ${
                         customColor.toLowerCase() === hex.toLowerCase()
-                          ? "border-[#20262E] ring-2 ring-[#4F56DF]/40"
+                          ? "border-[#222E29] ring-2 ring-[#27624F]/40"
                           : "border-white shadow-sm"
                       }`}
                       title={hex}
@@ -1453,20 +1458,20 @@ export function StudioClient({ user }: StudioClientProps) {
                 </div>
               </div>
 
-              <div className="space-y-2 border-t border-[#E7E9ED] pt-3">
-                <p className="font-semibold text-[#747D89]">Alat Cat Ubin</p>
+              <div className="space-y-2 border-t border-[#DCE3D9] pt-3">
+                <p className="font-semibold text-[#52635A]">Alat Cat Ubin</p>
                 <button
                   type="button"
                   onClick={() => setTool((prev) => toggleCatalogTool(prev, "tint_tile"))}
                   className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 font-medium ${
                     tool.mode === "place" && tool.catalogId === "tint_tile"
-                      ? "border-[#4F56DF] bg-[#4F56DF]/10 text-[#4F56DF]"
-                      : "border-[#E7E9ED] bg-white hover:bg-[#F7F8FA]"
+                      ? "border-[#27624F] bg-[#27624F]/10 text-[#27624F]"
+                      : "border-[#DCE3D9] bg-white hover:bg-[#F4F6EF]"
                   }`}
                 >
                   <span>Cat Warna Ubin di Kanvas</span>
                   <span
-                    className="h-3.5 w-3.5 rounded-full border border-[#E7E9ED]"
+                    className="h-3.5 w-3.5 rounded-full border border-[#DCE3D9]"
                     style={{ backgroundColor: customColor }}
                   />
                 </button>
@@ -1476,7 +1481,7 @@ export function StudioClient({ user }: StudioClientProps) {
                   className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 font-medium ${
                     tool.mode === "place" && tool.catalogId === "clear_tint"
                       ? "border-[#E25C65] bg-[#E25C65]/10 text-[#E25C65]"
-                      : "border-[#E7E9ED] bg-white hover:bg-[#F7F8FA]"
+                      : "border-[#DCE3D9] bg-white hover:bg-[#F4F6EF]"
                   }`}
                 >
                   <span>Hapus Warna Kustom Ubin</span>

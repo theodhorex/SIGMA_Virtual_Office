@@ -1,0 +1,123 @@
+.studio {
+  display: flex;
+  height: 100dvh;
+  flex-direction: column;
+  color: #222e29;
+  background: #fbfaf6;
+}
+
+.studio :is(button, input, select):focus-visible {
+  outline: 2px solid #27624f;
+  outline-offset: 2px;
+}
+
+.header {
+  z-index: 1;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px clamp(12px, 2vw, 24px) 0;
+  gap: 10px;
+  border-bottom: 1px solid #dce3d9;
+  background: #fbfaf6;
+}
+
+.identity,
+.actions,
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.identity {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.room {
+  max-width: 100%;
+  border: 1px solid #ccd8cc;
+  border-radius: 7px;
+  padding: 6px 9px;
+  color: #222e29;
+  background: #f4f6ef;
+  font-size: .75rem;
+  font-weight: 650;
+}
+
+.actions {
+  flex-wrap: wrap;
+  font-size: .75rem;
+}
+
+.tools {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  gap: 5px;
+  padding: 7px 3px;
+  border-top: 1px solid #dce3d9;
+  scrollbar-width: thin;
+  font-size: .75rem;
+}
+
+.tools > * {
+  flex-shrink: 0;
+}
+
+.workspace {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: clamp(12px, 2vw, 28px);
+  background-color: #e7ede3;
+  background-image: radial-gradient(#768f7966 0.8px, transparent 0.8px);
+  background-size: 14px 14px;
+}
+
+.canvasFrame {
+  display: block;
+  width: max-content;
+  margin-inline: auto;
+  padding: clamp(6px, 1vw, 12px);
+  border: 1px solid #c6d4c7;
+  border-radius: 8px;
+  background: #fbfaf6;
+  box-shadow: 0 6px 16px #263b341c;
+}
+
+.catalog {
+  display: flex;
+  width: clamp(260px, 27vw, 340px);
+  min-height: 0;
+  flex: none;
+  flex-direction: column;
+  border-left: 1px solid #dce3d9;
+  background: #fbfaf6;
+}
+
+@media (max-width: 767px) {
+  .workspace {
+    flex-direction: column;
+  }
+
+  .catalog {
+    width: 100%;
+    flex: 0 0 42%;
+    border-top: 1px solid #dce3d9;
+    border-left: 0;
+    overflow-y: auto;
+  }
+}
