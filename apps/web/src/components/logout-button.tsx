@@ -4,7 +4,9 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { LAST_ACTIVITY_STORAGE_KEY } from "@/components/idle-logout-watcher";
 
-export function LogoutButton() {
+export function LogoutButton({
+  className = "rounded-lg border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60",
+}: { className?: string }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
 
@@ -29,7 +31,7 @@ export function LogoutButton() {
       type="button"
       onClick={() => void handleLogout()}
       disabled={loading}
-      className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+      className={className}
     >
       {loading ? "Keluar..." : "Keluar"}
     </button>
