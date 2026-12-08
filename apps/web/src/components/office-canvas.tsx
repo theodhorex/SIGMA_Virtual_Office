@@ -13,6 +13,7 @@ import {
   type ViewMode,
 } from "@virtual-office/shared";
 import { drawLayeredAvatarFrame } from "@/lib/avatar-sprites";
+import { MAX_OFFICE_ZOOM, MIN_OFFICE_ZOOM } from "@/lib/office-camera";
 import {
   drawDoorFrameTile,
   drawFloorTile,
@@ -99,6 +100,7 @@ export interface OfficeCanvasProps {
   onToggleDance: () => void;
   onTriggerConfetti: () => void;
   onAvatarContextMenu: (player: PlayerSnapshot, clientX: number, clientY: number) => void;
+  onSelfProfileClick?: (clientX: number, clientY: number) => void;
   initialLocationId?: string;
   onZoomChange: (nextZoom: number) => void;
   onNearbyObjectChange?: (obj: { id: string; type: string; label: string } | null) => void;
@@ -372,6 +374,7 @@ export function OfficeCanvas({
   onToggleDance,
   onTriggerConfetti,
   onAvatarContextMenu,
+  onSelfProfileClick,
   initialLocationId,
   onZoomChange,
   onNearbyObjectChange,
@@ -418,6 +421,7 @@ export function OfficeCanvas({
     onToggleDance,
     onTriggerConfetti,
     onAvatarContextMenu,
+    onSelfProfileClick,
     onZoomChange,
     onNearbyObjectChange,
     onSeatedChange,
@@ -531,6 +535,7 @@ export function OfficeCanvas({
       onToggleDance,
       onTriggerConfetti,
       onAvatarContextMenu,
+      onSelfProfileClick,
       onZoomChange,
       onNearbyObjectChange,
       onSeatedChange,
@@ -546,6 +551,7 @@ export function OfficeCanvas({
     onToggleDance,
     onTriggerConfetti,
     onAvatarContextMenu,
+    onSelfProfileClick,
     onZoomChange,
     onNearbyObjectChange,
     onSeatedChange,
@@ -836,6 +842,7 @@ export function OfficeCanvas({
       bg: Phaser.GameObjects.Graphics,
       width: number,
       height: number,
+      isSelf: boolean,
     ) {
       bg.clear();
       const padX = 8;
@@ -844,7 +851,7 @@ export function OfficeCanvas({
       const h = height + padY * 2;
       const topY = -28 - h / 2;
 
-      bg.fillStyle(0x1b2029, 0.92);
+      bg.fillStyle(isSelf ? 0x27624f : 0x2c3c38, 0.97);
       bg.fillRoundedRect(-w / 2, topY, w, h, 9);
       bg.fillTriangle(-4, topY + h - 1, 4, topY + h - 1, 0, topY + h + 4);
     }
@@ -860,6 +867,9 @@ export function OfficeCanvas({
       radiusX: number;
       radiusY: number;
     }
+
+    const worldW = roomData.size.w * TILE_SIZE;
+    const worldH = roomData.size.h * TILE_SIZE;
 
     class OfficeScene extends Phaser.Scene {
       private keys!: {
@@ -898,6 +908,19 @@ export function OfficeCanvas({
       private lastClickAt = 0;
       private lastClickTile = { x: -1, y: -1 };
       private cameraDetached = false;
+      private boundedViewport = { width: 0, height: 0 };
+
+      private updateMapBounds() {
+        const camera = this.cameras.main;
+        const width = camera.displayWidth;
+        const height = camera.displayHeight;
+        if (width === this.boundedViewport.width && height === this.boundedViewport.height) return;
+        this.boundedViewport = { width, height };
+
+        const padX = Math.max(0, (width - worldW) / 2);
+        const padY = Math.max(0, (height - worldH) / 2);
+        camera.setBounds(-padX, -padY, worldW + 2 * padX, worldH + 2 * padY);
+      }
       private lastSnapSeq = snapSelfRef.current;
       private lastPhotoSeq = photoSeqRef.current;
       private pendingSeatObj: RoomData["objects"][number] | null = null;
@@ -910,8 +933,6 @@ export function OfficeCanvas({
       } | null = null;
 
       create() {
-        const worldW = roomData.size.w * TILE_SIZE;
-        const worldH = roomData.size.h * TILE_SIZE;
 
         // Nonaktifkan context menu browser di kanvas agar klik kanan avatar mulus
         this.input.mouse?.disableContextMenu();
@@ -1251,8 +1272,8 @@ export function OfficeCanvas({
                 fontFamily: "system-ui, -apple-system, sans-serif",
                 fontSize: "11px",
                 fontStyle: "600",
-                color: "#1e293b",
-                backgroundColor: "rgba(255, 255, 255, 0.94)",
+                color: "#2d4e41",
+                backgroundColor: "#fbfaf6",
                 padding: { x: 9, y: 4 },
               })
               .setOrigin(0.5)
@@ -1359,8 +1380,8 @@ export function OfficeCanvas({
           }
         }
 
-        this.cameras.main.setBounds(0, 0, worldW, worldH);
         this.cameras.main.setZoom(zoomRef.current);
+        this.updateMapBounds();
 
         // Drag-to-pan kamera & klik objek / avatar / double-click walk
         this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
@@ -1419,6 +1440,18 @@ export function OfficeCanvas({
           if (pointer.button !== 0 || this.isPanning) {
             this.isPanning = false;
             return;
+          }
+
+          const selfVisual = visuals.get(selfUserId);
+          const openProfile = callbacksRef.current.onSelfProfileClick;
+          if (selfVisual && openProfile) {
+            const labelBounds = selfVisual.label.getBounds();
+            Phaser.Geom.Rectangle.Inflate(labelBounds, Math.max(8, (46 - labelBounds.width) / 2), 4);
+            if (labelBounds.contains(worldPt.x, worldPt.y) || selfVisual.sprite.getBounds().contains(worldPt.x, worldPt.y)) {
+              const rect = this.game.canvas.getBoundingClientRect();
+              openProfile(rect.left + pointer.x, rect.top + pointer.y);
+              return;
+            }
           }
 
           // Cek klik langsung pada objek interaktif atau meja
@@ -1513,8 +1546,8 @@ export function OfficeCanvas({
           ) => {
             const nextZoom = Phaser.Math.Clamp(
               this.cameras.main.zoom + (deltaY > 0 ? -0.1 : 0.1),
-              0.65,
-              2.2,
+              MIN_OFFICE_ZOOM,
+              MAX_OFFICE_ZOOM,
             );
             zoomRef.current = nextZoom;
             this.cameras.main.setZoom(nextZoom);
@@ -1655,6 +1688,7 @@ export function OfficeCanvas({
         if (Math.abs(this.cameras.main.zoom - zoomRef.current) > 0.01) {
           this.cameras.main.setZoom(zoomRef.current);
         }
+        this.updateMapBounds();
 
         // Simplified hanya saat pengguna memilih Simplified View (tidak menutupi peta saat zoom out di Auto View)
         const useSimplified = viewModeRef.current === "simplified";
@@ -1791,13 +1825,14 @@ export function OfficeCanvas({
           const loc = locateRef.current;
           locateRef.current = null;
           this.cameraDetached = true;
-          this.cameras.main.stopFollow();
-          this.cameras.main.pan(
-            loc.x * TILE_SIZE + TILE_SIZE / 2,
-            loc.y * TILE_SIZE + TILE_SIZE / 2,
-            450,
-            "Power2",
-          );
+          const camera = this.cameras.main.stopFollow();
+          const x = loc.x * TILE_SIZE + TILE_SIZE / 2;
+          const y = loc.y * TILE_SIZE + TILE_SIZE / 2;
+          if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            camera.centerOn(x, y);
+          } else {
+            camera.pan(x, y, 350, "Power2", true);
+          }
         }
 
         // Snap camera kembali ke diri sendiri (Ctrl/Cmd + L)
@@ -1842,7 +1877,7 @@ export function OfficeCanvas({
           const isSelf = p.userId === selfUserId;
           const indicator = getStatusIndicator(p.status);
           const customPrefix = p.customStatusEmoji ? `${p.customStatusEmoji} ` : "";
-          const displayText = `${indicator.symbol} ${customPrefix}${isSelf ? "Kamu" : p.displayName}`;
+          const displayText = `${indicator.symbol} ${customPrefix}${p.displayName}`;
 
           const isSpot = spotlightUsersRef.current.includes(p.userId) || p.spotlighted;
           const isHand = isSelf ? handRaisedRef.current : Boolean(p.handRaised);
@@ -1866,7 +1901,7 @@ export function OfficeCanvas({
                 color: "#f8fafc",
               })
               .setOrigin(0.5);
-            drawNameplatePill(pillBg, label.width, label.height);
+            drawNameplatePill(pillBg, label.width, label.height, isSelf);
             const badgeText = this.add
               .text(0, -45, badgeStr, { fontSize: "13px" })
               .setOrigin(0.5);
@@ -1915,7 +1950,7 @@ export function OfficeCanvas({
             vis.avatar = p.avatar;
             if (vis.label.text !== displayText) {
               vis.label.setText(displayText);
-              drawNameplatePill(vis.pillBg, vis.label.width, vis.label.height);
+              drawNameplatePill(vis.pillBg, vis.label.width, vis.label.height, isSelf);
             }
             if (vis.badgeText.text !== badgeStr) {
               vis.badgeText.setText(badgeStr);
@@ -2451,19 +2486,19 @@ export function OfficeCanvas({
       parent: mount,
       width: mount.clientWidth || 1280,
       height: mount.clientHeight || 720,
-      backgroundColor: "#DFF4DE",
+      backgroundColor: "#e3ecdf",
       pixelArt: true,
       render: { preserveDrawingBuffer: true },
       scale: {
         mode: Phaser.Scale.RESIZE,
-        autoCenter: Phaser.Scale.CENTER_BOTH,
       },
       scene: [OfficeScene],
     });
 
     const resizeObserver = new ResizeObserver(() => {
-      if (game && mount.clientWidth > 0 && mount.clientHeight > 0) {
-        game.scale.resize(mount.clientWidth, mount.clientHeight);
+      const { clientWidth, clientHeight } = mount;
+      if (game?.canvas && clientWidth > 0 && clientHeight > 0) {
+        game.scale.setParentSize(clientWidth, clientHeight);
       }
     });
     resizeObserver.observe(mount);
@@ -2478,5 +2513,5 @@ export function OfficeCanvas({
     };
   }, [roomId, roomData, selfUserId]);
 
-  return <div ref={containerRef} className="h-full w-full" />;
+  return <div ref={containerRef} className="absolute inset-0 overflow-hidden" />;
 }

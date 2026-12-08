@@ -28,6 +28,7 @@ import {
   Lock,
   LogOut,
   Map as MapIcon,
+  Maximize2,
   Megaphone,
   MessageSquare,
   Mic,
@@ -38,7 +39,6 @@ import {
   Music,
   Palette,
   PanelLeftClose,
-  PanelLeftOpen,
   PenTool,
   Plus,
   Search,
@@ -46,9 +46,9 @@ import {
   ShoppingBag,
   Smile,
   Sparkles,
+  Sprout,
   Unlock,
   UserCheck,
-  UserPlus,
   Users,
   Video,
   VideoOff,
@@ -64,6 +64,7 @@ import {
 } from "@virtual-office/domain";
 import { OfficeMediaController } from "@/lib/office-media";
 import { officeLocationPath } from "@/lib/office-link";
+import { fitOfficeZoom, MAX_OFFICE_ZOOM, MIN_OFFICE_ZOOM } from "@/lib/office-camera";
 import {
   DEFAULT_AVATAR_CONFIG,
   type AppStatus,
@@ -109,14 +110,15 @@ import {
   startBackgroundMusic,
   stopBackgroundMusic,
 } from "@/lib/sound-fx";
+import styles from "./office-shell.module.css";
 
 const OfficeCanvas = dynamic<OfficeCanvasProps>(
   () => import("@/components/office-canvas").then((m) => m.OfficeCanvas),
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-full w-full items-center justify-center bg-[#d8f2db] text-sm font-medium text-slate-700">
-        Memuat kantor virtual 2D...
+      <div role="status" className="flex h-full w-full items-center justify-center text-sm font-medium text-[#385649]">
+        Menyiapkan denah kantor…
       </div>
     ),
   },
@@ -258,7 +260,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
   const [selectedDeskId, setSelectedDeskId] = useState<string | null>(null);
   const [embedUrl, setEmbedUrl] = useState<string | undefined>(undefined);
   const [showSearch, setShowSearch] = useState(false);
-  const [leftPanel, setLeftPanel] = useState<"none" | "space" | "people" | "chat" | "tools">("people");
+  const [leftPanel, setLeftPanel] = useState<"none" | "space" | "people" | "chat" | "tools">("none");
   const [peopleSearch, setPeopleSearch] = useState("");
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -295,11 +297,14 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
   const [latestConfetti, setLatestConfetti] = useState<ConfettiEvent | null>(null);
   const [latestBubble, setLatestBubble] = useState<ProximityBubbleEvent | null>(null);
   const [zoom, setZoom] = useState(1.2);
+  const [mapOverview, setMapOverview] = useState<boolean>();
   const [micOn, setMicOn] = useState(false);
   const [camOn, setCamOn] = useState(false);
   const [creatingMeeting, setCreatingMeeting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [roomLoadError, setRoomLoadError] = useState<string | null>(null);
+  const [roomRetry, setRoomRetry] = useState(0);
 
   // Desk overlays & Social requests
   const [deskOverlays, setDeskOverlays] = useState<DeskOverlayInfo[]>([]);
@@ -309,7 +314,15 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
     x: number;
     y: number;
   } | null>(null);
+  const [selfProfileCard, setSelfProfileCard] = useState<{ x: number; y: number } | null>(null);
+  const selfProfileDialogRef = useRef<HTMLDialogElement>(null);
+  const selfProfileTriggerRef = useRef<HTMLButtonElement>(null);
   const [socialRequests, setSocialRequests] = useState<IncomingSocialRequest[]>([]);
+
+  useEffect(() => {
+    const dialog = selfProfileDialogRef.current;
+    if (selfProfileCard && dialog && !dialog.open) dialog.showModal();
+  }, [selfProfileCard]);
 
   const connectedPeersRef = useRef<Set<string>>(new Set());
   const recentWaversRef = useRef<Map<string, number>>(new Map());
@@ -327,6 +340,35 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
   const correctionCounterRef = useRef(0);
   const walkCounterRef = useRef(0);
   const locateCounterRef = useRef(0);
+  const stageRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !roomData || !(mapOverview ?? window.matchMedia("(min-width: 768px)").matches)) return;
+    const { w, h } = roomData.size;
+    function fitRoom(width: number, height: number) {
+      setZoom(fitOfficeZoom(width, height, { w, h }));
+      locateCounterRef.current += 1;
+      setLocateTarget({ x: (w - 1) / 2, y: (h - 1) / 2, seq: locateCounterRef.current });
+    }
+    fitRoom(stage.clientWidth, stage.clientHeight);
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) fitRoom(entry.contentRect.width, entry.contentRect.height);
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [mapOverview, roomData]);
+
+  const focusOnSelf = useCallback(() => {
+    setMapOverview(false);
+    setZoom((current) => Math.max(1.05, current));
+    setSnapToSelfSeq((sequence) => sequence + 1);
+  }, []);
+
+  function changeZoom(delta: number) {
+    setMapOverview(false);
+    setZoom((current) => Math.max(MIN_OFFICE_ZOOM, Math.min(MAX_OFFICE_ZOOM, Number((current + delta).toFixed(2)))));
+  }
 
   const refreshCoins = useCallback(async () => {
     try {
@@ -467,6 +509,8 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
     let cancelled = false;
     async function loadRoom() {
       setLoading(true);
+      setRoomData(null);
+      setRoomLoadError(null);
       setPlayers([]);
       setSelectedZoneCard(null);
       try {
@@ -481,11 +525,13 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
           setRoomData(data.room.data);
           void refreshDesks(data.room.id, data.room.data);
           socketRef.current?.emit("room:join", { roomId: data.room.id });
+        } else if (!cancelled && res.status === 404 && roomId !== "lobby") {
+          setRoomId("lobby");
         } else if (!cancelled) {
-          setBanner(data.error ?? "Gagal memuat ruangan.");
+          setRoomLoadError(data.error ?? "Gagal memuat ruangan.");
         }
       } catch {
-        if (!cancelled) setBanner("Gagal terhubung ke server web.");
+        if (!cancelled) setRoomLoadError("Gagal terhubung ke server web.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -494,7 +540,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
     return () => {
       cancelled = true;
     };
-  }, [roomId, refreshDesks]);
+  }, [roomId, roomRetry, refreshDesks]);
 
   // Connect Socket.IO
   useEffect(() => {
@@ -975,6 +1021,15 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
   // Global keyboard shortcuts (Ctrl/Cmd + L/D/G/K/M/Shift+D, `/`, `1-9`)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (selfProfileDialogRef.current?.open) return;
+      if (e.key === "Escape") {
+        setShowStatusMenu(false);
+        setShowMoreMenu(false);
+        setShowEmotes(false);
+        setQuickChatOpen(false);
+        setLeftPanel("none");
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const inInput =
         target &&
@@ -991,7 +1046,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
       }
       if (mod && e.key.toLowerCase() === "l") {
         e.preventDefault();
-        setSnapToSelfSeq((s) => s + 1);
+        focusOnSelf();
         return;
       }
       if (mod && e.key.toLowerCase() === "d") {
@@ -1053,7 +1108,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
       if (!mod && e.key.toLowerCase() === "l") {
         e.preventDefault();
-        setSnapToSelfSeq((s) => s + 1);
+        focusOnSelf();
         return;
       }
 
@@ -1257,7 +1312,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
   // Mini mode view (PRD Seksi 11)
   if (miniMode) {
     return (
-      <div className="fixed right-4 bottom-4 z-50 flex w-80 flex-col gap-2.5 rounded-2xl border border-[#E7E9ED] bg-white/95 p-3.5 text-[#20262E] shadow-xl backdrop-blur-md">
+      <div className="fixed right-4 bottom-4 z-50 flex w-80 flex-col gap-2.5 rounded-2xl border border-[#E7E9ED] bg-[#fbfaf6] p-3.5 text-[#20262E] shadow-xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className={`h-2.5 w-2.5 rounded-full ${STATUS_DOT[status]}`} />
@@ -1266,7 +1321,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
           <button
             type="button"
             onClick={() => setMiniMode(false)}
-            className="rounded-lg bg-[#4F56DF] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6]"
+            className="rounded-lg bg-[#27624F] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#194937]"
           >
             Perbesar
           </button>
@@ -1294,7 +1349,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
           >
             {camOn ? "Cam On" : "Cam Off"}
           </button>
-          <span className="text-[11px] font-medium text-[#747D89] tabular-nums">
+          <span className="text-[11px] font-medium text-[#527063] tabular-nums">
             {nearbyPlayers.length} dekat
           </span>
         </div>
@@ -1309,7 +1364,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
   const STATUS_OPTIONS: Array<{ value: PlayerStatus; label: string; dot: string }> = [
     { value: "available", label: "Active", dot: "bg-[#20A46B]" },
     { value: "busy", label: "Busy", dot: "bg-[#E25C65]" },
-    { value: "in_focus", label: "In Focus", dot: "bg-[#4F56DF]" },
+    { value: "in_focus", label: "In Focus", dot: "bg-[#27624F]" },
     { value: "dnd", label: "Do Not Disturb", dot: "bg-red-600" },
     { value: "away", label: "Away", dot: "bg-amber-400" },
     { value: "in_meeting", label: "In Meeting", dot: "bg-purple-500" },
@@ -1320,17 +1375,16 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
   return (
     <div
-      className="relative flex h-screen w-screen overflow-hidden bg-[#F7F8FA] text-[#20262E] select-none"
+      className={styles.shell}
       onClick={() => {
         setContextMenu(null);
         setShowStatusMenu(false);
         setShowMoreMenu(false);
       }}
     >
-      {/* 1. NAVIGATION RAIL (Minimal Light, 58px) */}
       <nav
         aria-label="Navigasi utama kantor"
-        className="z-30 flex h-full w-[58px] shrink-0 flex-col items-center justify-between border-r border-[#E7E9ED] bg-white py-3"
+        className={styles.rail}
       >
         <div className="flex flex-col items-center gap-1.5">
           {/* Workspace / Brand Switcher */}
@@ -1339,16 +1393,14 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             onClick={() => toggleLeftPanel("space")}
             title={`Workspace: ${roomName}`}
             aria-label="Workspace dan Ruangan"
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
-              leftPanel === "space"
-                ? "bg-[#4F56DF] text-white shadow-xs"
-                : "bg-[#4F56DF]/10 text-[#4F56DF] hover:bg-[#4F56DF]/15"
-            }`}
+            data-brand=""
+            aria-pressed={leftPanel === "space"}
+            className={styles.railAction}
           >
             <Building2 className="h-5 w-5" strokeWidth={1.85} />
           </button>
 
-          <div className="my-1.5 h-px w-7 bg-[#E7E9ED]" />
+          <div className="my-2 h-px w-6 bg-white/18" />
 
           {/* People & Workspace Sidebar */}
           <button
@@ -1356,19 +1408,10 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             onClick={() => toggleLeftPanel("people")}
             title="Rekan Kerja & Ruang"
             aria-label="Rekan Kerja dan Ruang"
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
-              leftPanel === "people"
-                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            aria-pressed={leftPanel === "people"}
+            className={styles.railAction}
           >
-            {leftPanel === "people" && (
-              <span className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-[#4F56DF]" />
-            )}
             <Users className="h-5 w-5" strokeWidth={1.75} />
-            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#20A46B] px-1 text-[9px] font-bold text-white tabular-nums">
-              {players.length}
-            </span>
           </button>
 
           {/* Search */}
@@ -1377,7 +1420,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             onClick={() => setShowSearch(true)}
             title="Cari Rekan & Ruangan (Ctrl/Cmd + K)"
             aria-label="Cari Cepat"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            className={styles.railAction}
           >
             <Search className="h-5 w-5" strokeWidth={1.75} />
           </button>
@@ -1388,18 +1431,12 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             onClick={() => toggleLeftPanel("chat")}
             title="Obrolan (Channel, DM, Sekitar)"
             aria-label="Obrolan"
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
-              leftPanel === "chat"
-                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            aria-pressed={leftPanel === "chat"}
+            className={styles.railAction}
           >
-            {leftPanel === "chat" && (
-              <span className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-[#4F56DF]" />
-            )}
             <MessageSquare className="h-5 w-5" strokeWidth={1.75} />
             {unreadChat > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#E25C65] px-1 text-[9px] font-bold text-white tabular-nums">
+              <span className={styles.railCount}>
                 {unreadChat}
               </span>
             )}
@@ -1411,7 +1448,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             onClick={() => setActiveModal("calendar")}
             title="Kalender & Integrasi"
             aria-label="Kalender"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            className={styles.railAction}
           >
             <Calendar className="h-5 w-5" strokeWidth={1.75} />
           </button>
@@ -1422,21 +1459,15 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             onClick={() => toggleLeftPanel("tools")}
             title="Meja, Objek & Aktivitas"
             aria-label="Objek dan Aktivitas"
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-[background-color,color] duration-150 ${
-              leftPanel === "tools"
-                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            aria-pressed={leftPanel === "tools"}
+            className={styles.railAction}
           >
-            {leftPanel === "tools" && (
-              <span className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r bg-[#4F56DF]" />
-            )}
             <LayoutGrid className="h-5 w-5" strokeWidth={1.75} />
           </button>
         </div>
 
         {/* Utility Navigation (Bawah) */}
-        <div className="flex flex-col items-center gap-1.5 border-t border-[#E7E9ED] pt-2.5">
+        <div className="flex flex-col items-center gap-1.5 border-t border-white/18 pt-2.5">
           <button
             type="button"
             onClick={() => {
@@ -1453,7 +1484,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             }}
             title="Meja Saya (Ctrl/Cmd + D)"
             aria-label="Meja Saya"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            className={styles.railAction}
           >
             <Armchair className="h-5 w-5" strokeWidth={1.75} />
           </button>
@@ -1463,7 +1494,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               href="/studio"
               title="Studio Editor Ruangan"
               aria-label="Studio Editor Ruangan"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[#4F56DF] transition-[background-color,color] duration-150 hover:bg-[#4F56DF]/10"
+              className={styles.railAction}
             >
               <Hammer className="h-5 w-5" strokeWidth={1.75} />
             </Link>
@@ -1474,21 +1505,20 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             onClick={() => setActiveModal("avatar")}
             title="Avatar & Pengaturan Tampilan"
             aria-label="Avatar"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#747D89] transition-[background-color,color] duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            className={styles.railAction}
           >
             <Palette className="h-5 w-5" strokeWidth={1.75} />
           </button>
         </div>
       </nav>
 
-      {/* 2. WORKSPACE SIDEBAR (Clean Light, 276px, Collapsible) */}
       {leftPanel !== "none" && (
-        <aside className="z-20 flex h-full w-[276px] shrink-0 flex-col border-r border-[#E7E9ED] bg-white text-[#20262E] transition-[width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] max-md:fixed max-md:top-0 max-md:left-[58px] max-md:shadow-xl">
+        <aside className={styles.sidebar}>
           {leftPanel === "space" && (
             <div className="flex h-full flex-col">
               <div className="flex items-center justify-between border-b border-[#E7E9ED] px-4 py-3">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[#747D89]">Workspace</p>
+                  <p className="text-[11px] font-medium text-[var(--office-muted)]">Workspace</p>
                   <h2 className="truncate text-[15px] font-semibold text-[#20262E]">
                     Virtual Office
                   </h2>
@@ -1497,7 +1527,8 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   type="button"
                   onClick={() => setLeftPanel("none")}
                   title="Tutup panel"
-                  className="rounded-lg p-1.5 text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                  aria-label="Tutup panel"
+                  className="rounded-lg p-1.5 text-[var(--office-muted)] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
                 >
                   <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
                 </button>
@@ -1506,7 +1537,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               <div className="vo-scroll flex-1 space-y-4 overflow-y-auto p-3.5 text-[13px]">
                 {/* Saldo Koin Ringkas */}
                 <div className="flex items-center justify-between rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] px-3 py-2">
-                  <span className="flex items-center gap-2 text-xs font-medium text-[#747D89]">
+                  <span className="flex items-center gap-2 text-xs font-medium text-[var(--office-muted)]">
                     <Coins className="h-4 w-4 text-amber-500" strokeWidth={1.75} />
                     Saldo Koin
                   </span>
@@ -1517,7 +1548,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
                 {/* Daftar Ruangan */}
                 <div>
-                  <p className="mb-2 px-1 text-[11px] font-semibold text-[#747D89]">
+                  <p className="mb-2 px-1 text-[11px] font-semibold text-[var(--office-muted)]">
                     Lantai &amp; Ruangan
                   </p>
                   <div className="space-y-1">
@@ -1533,7 +1564,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                           }}
                           className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] transition-colors duration-150 ${
                             active
-                              ? "bg-[#4F56DF]/10 font-semibold text-[#4F56DF]"
+                              ? "bg-[var(--office-primary)]/10 font-semibold text-[var(--office-primary)]"
                               : "text-[#20262E] hover:bg-[#F1F3F5]"
                           }`}
                         >
@@ -1547,14 +1578,14 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
                 {/* Aksi Cepat Ruang */}
                 <div className="space-y-1.5 border-t border-[#E7E9ED] pt-3">
-                  <p className="mb-1 px-1 text-[11px] font-semibold text-[#747D89]">
+                  <p className="mb-1 px-1 text-[11px] font-semibold text-[var(--office-muted)]">
                     Aksi Cepat
                   </p>
                   <button
                     type="button"
                     disabled={creatingMeeting}
                     onClick={() => void handleCreateMeeting()}
-                    className="flex w-full items-center gap-2 rounded-xl bg-[#4F56DF] px-3 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6] disabled:opacity-60"
+                    className="flex w-full items-center gap-2 rounded-xl bg-[var(--office-primary)] px-3 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#194937] disabled:opacity-60"
                   >
                     <Video className="h-4 w-4" strokeWidth={1.75} />
                     {creatingMeeting ? "Membuat Rapat..." : "Buat Rapat Instan"}
@@ -1563,7 +1594,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                     href="/events"
                     className="flex w-full items-center gap-2 rounded-xl border border-[#E7E9ED] bg-white px-3 py-2 text-xs font-medium text-[#20262E] transition-colors duration-150 hover:bg-[#F1F3F5]"
                   >
-                    <Calendar className="h-4 w-4 text-[#747D89]" strokeWidth={1.75} />
+                    <Calendar className="h-4 w-4 text-[var(--office-muted)]" strokeWidth={1.75} />
                     Acara &amp; Agenda Kantor
                   </Link>
                   {user.role === "ADMIN" && (
@@ -1582,107 +1613,45 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
           {leftPanel === "people" && (
             <div className="flex h-full flex-col">
-              {/* Workspace Header */}
-              <div className="flex items-center justify-between border-b border-[#E7E9ED] px-4 py-3">
-                <div className="min-w-0">
-                  <h2 className="truncate text-[16px] font-semibold tracking-tight text-[#20262E]">
-                    Virtual Office
-                  </h2>
-                </div>
+              <div className="flex items-center justify-between border-b border-[#e0e4d9] px-4 py-3">
+                <h2 className="text-sm font-semibold text-[#222e29]">Rekan kerja</h2>
                 <button
                   type="button"
                   onClick={() => setLeftPanel("none")}
-                  title="Tutup sidebar"
-                  className="rounded-lg p-1.5 text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                  title="Tutup panel"
+                  aria-label="Tutup panel"
+                  className={styles.utilityAction}
                 >
                   <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
                 </button>
               </div>
 
-              {/* Compact Floor / Room Selector */}
-              <div className="border-b border-[#E7E9ED] px-3.5 py-2.5">
-                <div className="relative">
-                  <select
-                    aria-label="Pilih lantai atau ruangan"
-                    value={rooms.find((r) => r.slug === roomId || r.id === roomId)?.slug ?? roomId}
-                    onChange={(e) => {
-                      setChatMessages([]);
-                      setRoomId(e.target.value);
-                      e.currentTarget.blur();
-                    }}
-                    className="h-8 w-full appearance-none rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] pr-8 pl-2.5 text-xs font-medium text-[#20262E] transition-colors duration-150 hover:bg-[#F1F3F5] focus:border-[#4F56DF] focus:outline-none"
-                  >
-                    {rooms.length > 0 ? (
-                      rooms.map((r) => (
-                        <option key={r.id} value={r.slug}>
-                          {r.name}
-                        </option>
-                      ))
-                    ) : (
-                      <option value={roomId}>{roomName}</option>
-                    )}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#747D89]" />
-                </div>
-              </div>
-
               <div className="vo-scroll flex-1 space-y-3 overflow-y-auto p-3.5">
-                {/* Compact Invite Interface */}
-                <div className="rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] p-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#20262E]">
-                        Undang Rekan
-                      </p>
-                      <p className="truncate text-[11px] text-[#747D89]">
-                        Bagikan tautan ke ruangan ini
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={handleCopyInviteLink}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[#4F56DF] px-2.5 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6] active:scale-[0.98]"
-                      >
-                        {copiedInvite ? (
-                          <>
-                            <Check className="h-3 w-3" />
-                            <span>Tersalin</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserPlus className="h-3 w-3" />
-                            <span>Undang</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCopyInviteLink}
-                        title="Salin tautan ruangan"
-                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E7E9ED] bg-white text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
-                      >
-                        <Link2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyInviteLink}
+                  aria-label="Salin tautan ruangan"
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[var(--office-primary)] px-3 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#194937] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#27624F]"
+                >
+                  {copiedInvite ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
+                  {copiedInvite ? "Tautan tersalin" : "Salin tautan undangan"}
+                </button>
 
                 {/* People Search */}
                 <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#9AA2AC]" />
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#68796E]" />
                   <input
                     value={peopleSearch}
                     onChange={(e) => setPeopleSearch(e.target.value)}
                     placeholder="Cari rekan kerja..."
-                    className="h-8 w-full rounded-lg border border-transparent bg-[#F1F3F5] pr-7 pl-8 text-xs text-[#20262E] placeholder-[#9AA2AC] transition-colors duration-150 focus:border-[#4F56DF] focus:bg-white focus:outline-none"
+                    className="h-8 w-full rounded-lg border border-transparent bg-[#F1F3F5] pr-7 pl-8 text-xs text-[#20262E] placeholder-[#68796E] transition-colors duration-150 focus:border-[var(--office-primary)] focus:bg-white focus:outline-none"
                   />
                   {peopleSearch && (
                     <button
                       type="button"
                       onClick={() => setPeopleSearch("")}
                       aria-label="Hapus pencarian"
-                      className="absolute top-1/2 right-2 -translate-y-1/2 text-[#9AA2AC] hover:text-[#20262E]"
+                      className="absolute top-1/2 right-2 -translate-y-1/2 text-[#68796E] hover:text-[#20262E]"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -1722,7 +1691,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
                 {/* Online Members List */}
                 <div>
-                  <p className="mb-1.5 px-1 text-[11px] font-semibold text-[#747D89] tabular-nums">
+                  <p className="mb-1.5 px-1 text-[11px] font-semibold text-[var(--office-muted)] tabular-nums">
                     Online ({filteredPlayers.length})
                   </p>
                   <ul className="space-y-0.5">
@@ -1744,7 +1713,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                                 {p.customStatusEmoji ? `${p.customStatusEmoji} ` : ""}
                                 {p.userId === user.id ? `${p.displayName} (Kamu)` : p.displayName}
                               </p>
-                              <p className="truncate text-[11px] text-[#747D89]">
+                              <p className="truncate text-[11px] text-[var(--office-muted)]">
                                 {p.jobTitle ||
                                   p.customStatusText ||
                                   (p.spotifyTrack ? `🎵 ${p.spotifyTrack}` : p.status.replace("_", " "))}
@@ -1761,7 +1730,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                                 locateCounterRef.current += 1;
                                 setLocateTarget({ x: p.x, y: p.y, seq: locateCounterRef.current });
                               }}
-                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-[#4F56DF] hover:text-[#4F56DF]"
+                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-[var(--office-primary)] hover:text-[var(--office-primary)]"
                             >
                               Locate
                             </button>
@@ -1782,7 +1751,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                             <button
                               type="button"
                               onClick={() => setFollowUserId(p.userId)}
-                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-[#4F56DF] hover:text-[#4F56DF]"
+                              className="rounded-md border border-[#E7E9ED] bg-white px-2 py-0.5 text-[10px] font-medium text-[#20262E] hover:border-[var(--office-primary)] hover:text-[var(--office-primary)]"
                             >
                               Follow
                             </button>
@@ -1809,7 +1778,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                       <p className="text-[11px] font-semibold text-[#20262E]">
                         Pintasan Ruang Kerja
                       </p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-[#747D89]">
+                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--office-muted)]">
                         Klik kursi untuk duduk, tekan <kbd className="rounded border border-[#E7E9ED] bg-white px-1 text-[10px]">X</kbd> di dekat objek, atau <kbd className="rounded border border-[#E7E9ED] bg-white px-1 text-[10px]">/</kbd> untuk chat sekitar.
                       </p>
                     </div>
@@ -1817,7 +1786,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                       type="button"
                       onClick={() => setShowAnnouncement(false)}
                       aria-label="Tutup pengumuman"
-                      className="shrink-0 rounded p-0.5 text-[#9AA2AC] hover:bg-[#E7E9ED] hover:text-[#20262E]"
+                      className="shrink-0 rounded p-0.5 text-[#68796E] hover:bg-[#E7E9ED] hover:text-[#20262E]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1853,7 +1822,8 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   type="button"
                   onClick={() => setLeftPanel("none")}
                   title="Tutup panel"
-                  className="rounded-lg p-1.5 text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                  aria-label="Tutup panel"
+                  className="rounded-lg p-1.5 text-[var(--office-muted)] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
                 >
                   <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
                 </button>
@@ -1867,7 +1837,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   <Armchair className="h-4 w-4 text-[#20A46B]" strokeWidth={1.75} />
                   <div>
                     <p className="font-semibold text-[#20262E]">Meja Pribadi</p>
-                    <p className="text-[11px] text-[#747D89]">Klaim, hias, dan atur privasi</p>
+                    <p className="text-[11px] text-[var(--office-muted)]">Klaim, hias, dan atur privasi</p>
                   </div>
                 </button>
                 <button
@@ -1875,10 +1845,10 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   onClick={() => setActiveModal("whiteboard")}
                   className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2 text-left transition-colors duration-150 hover:border-[#E7E9ED] hover:bg-[#F7F8FA]"
                 >
-                  <PenTool className="h-4 w-4 text-[#4F56DF]" strokeWidth={1.75} />
+                  <PenTool className="h-4 w-4 text-[var(--office-primary)]" strokeWidth={1.75} />
                   <div>
                     <p className="font-semibold text-[#20262E]">Whiteboard Kolaboratif</p>
-                    <p className="text-[11px] text-[#747D89]">Catatan &amp; sketsa tim realtime</p>
+                    <p className="text-[11px] text-[var(--office-muted)]">Catatan &amp; sketsa tim realtime</p>
                   </div>
                 </button>
                 <button
@@ -1889,7 +1859,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   <Gamepad2 className="h-4 w-4 text-amber-500" strokeWidth={1.75} />
                   <div>
                     <p className="font-semibold text-[#20262E]">Gim Papan Kantor</p>
-                    <p className="text-[11px] text-[#747D89]">Codenames, Draw Battle, Golf</p>
+                    <p className="text-[11px] text-[var(--office-muted)]">Codenames, Draw Battle, Golf</p>
                   </div>
                 </button>
                 <button
@@ -1900,7 +1870,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   <Megaphone className="h-4 w-4 text-sky-500" strokeWidth={1.75} />
                   <div>
                     <p className="font-semibold text-[#20262E]">Papan Informasi</p>
-                    <p className="text-[11px] text-[#747D89]">Pengumuman &amp; tautan penting</p>
+                    <p className="text-[11px] text-[var(--office-muted)]">Pengumuman &amp; tautan penting</p>
                   </div>
                 </button>
 
@@ -1927,7 +1897,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   onClick={() => setActiveModal("leaderboard")}
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-150 hover:bg-[#F1F3F5]"
                 >
-                  <Award className="h-4 w-4 text-[#4F56DF]" strokeWidth={1.75} />
+                  <Award className="h-4 w-4 text-[var(--office-primary)]" strokeWidth={1.75} />
                   <span className="font-medium text-[#20262E]">Papan Peringkat</span>
                 </button>
                 <button
@@ -1944,8 +1914,41 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
         </aside>
       )}
 
-      {/* 3. GAME VIEWPORT & FLOATING LIGHT HUD */}
-      <main className="relative flex-1 overflow-hidden bg-[#DFF4DE]">
+      <div className={styles.workspace}>
+        <header className={styles.header}>
+          <div className="flex min-w-0 items-center gap-3">
+            <h1 className={`sr-only sm:not-sr-only ${styles.heading}`}>Virtual Office</h1>
+            <span aria-hidden="true" className="hidden h-5 w-px bg-[#dce2d8] sm:block" />
+            <div className="relative min-w-0">
+              <select
+                aria-label="Ganti ruangan"
+                className={styles.roomSelect}
+                value={rooms.find((room) => room.slug === roomId || room.id === roomId)?.slug ?? roomId}
+                onChange={(event) => {
+                  setChatMessages([]);
+                  setRoomId(event.target.value);
+                }}
+              >
+                {rooms.length ? rooms.map((room) => (
+                  <option key={room.id} value={room.slug}>{room.name}</option>
+                )) : <option value={roomId}>{roomName}</option>}
+              </select>
+              <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-[#527063]" />
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-pressed={leftPanel === "people"}
+            aria-label={`Rekan di ruangan, ${players.length} online`}
+            onClick={() => toggleLeftPanel("people")}
+            className={`${styles.utilityAction} text-xs font-semibold whitespace-nowrap`}
+          >
+            <Users aria-hidden="true" className="h-4 w-4 text-[#27624f]" />
+            <span className="tabular-nums">{players.length}</span>
+            <span className="hidden lg:inline">di ruangan</span>
+          </button>
+        </header>
+      <main ref={stageRef} className={styles.stage}>
         {officeCallView === "meeting" && nearbyPlayers.length > 0 ? (
           <div className="flex h-full w-full flex-col items-center justify-center bg-[#F7F8FA] p-8 pb-24">
             <div className="mb-4 flex items-center gap-3">
@@ -1955,7 +1958,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               <button
                 type="button"
                 onClick={() => setOfficeCallView("office")}
-                className="rounded-xl bg-[#4F56DF] px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6]"
+                className="rounded-xl bg-[#27624F] px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#194937]"
               >
                 Kembali ke Office View
               </button>
@@ -1981,9 +1984,20 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               ))}
             </div>
           </div>
+        ) : roomLoadError ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center">
+            <p role="alert" className="text-sm font-semibold">{roomLoadError}</p>
+            <button
+              type="button"
+              className={styles.utilityAction}
+              onClick={() => setRoomRetry((attempt) => attempt + 1)}
+            >
+              Muat ulang ruangan
+            </button>
+          </div>
         ) : loading || !roomData ? (
-          <div className="flex h-full w-full items-center justify-center text-sm font-medium text-[#747D89]">
-            Memuat ruangan kantor...
+          <div role="status" className="flex h-full items-center justify-center text-sm font-medium text-[#385649]">
+            Memuat denah kantor…
           </div>
         ) : (
           <OfficeCanvas
@@ -2046,27 +2060,25 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               });
             }}
             onTriggerConfetti={() => socketRef.current?.emit("player:confetti")}
-            onAvatarContextMenu={(p, cx, cy) => setContextMenu({ player: p, x: cx, y: cy })}
-            onZoomChange={(nz) => setZoom(nz)}
+            onAvatarContextMenu={(p, cx, cy) => {
+              setSelfProfileCard(null);
+              setContextMenu({ player: p, x: cx, y: cy });
+            }}
+            onSelfProfileClick={(cx, cy) => {
+              setContextMenu(null);
+              setSelfProfileCard({ x: cx, y: cy });
+            }}
+            onZoomChange={(nextZoom) => {
+              setMapOverview(false);
+              setZoom(nextZoom);
+            }}
             onNearbyObjectChange={setNearbyObject}
             onSeatedChange={setSeatedSeat}
             onZoneCardSelect={setSelectedZoneCard}
           />
         )}
 
-        {/* Top-Left Minimal Pill (Hanya expand sidebar / indikator zona privat) */}
-        <div className="pointer-events-auto absolute top-3.5 left-3.5 z-10 flex items-center gap-2">
-          {leftPanel === "none" && (
-            <button
-              type="button"
-              onClick={() => setLeftPanel("people")}
-              className="flex h-8 items-center gap-2 rounded-xl border border-[#E7E9ED] bg-white/95 px-3 text-xs font-semibold text-[#20262E] shadow-sm backdrop-blur-md transition-colors duration-150 hover:bg-[#F1F3F5]"
-            >
-              <PanelLeftOpen className="h-3.5 w-3.5 text-[#747D89]" />
-              <span>{roomName}</span>
-            </button>
-          )}
-
+        <div className="pointer-events-auto absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2">
           {selfOnSpotlight && (
             <span className="flex h-8 items-center gap-1.5 rounded-xl bg-amber-500 px-3 text-[11px] font-semibold text-white shadow-sm">
               <Megaphone className="h-3.5 w-3.5" />
@@ -2086,10 +2098,10 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               className={`flex h-8 items-center gap-1.5 rounded-xl px-3 text-[11px] font-semibold shadow-sm transition-colors duration-150 ${
                 currentZoneLocked
                   ? "bg-[#E25C65] text-white"
-                  : "border border-[#E7E9ED] bg-white/95 text-[#20262E] hover:bg-[#F1F3F5]"
+                  : "border border-[#E7E9ED] bg-[#fbfaf6] text-[#20262E] hover:bg-[#F1F3F5]"
               }`}
             >
-              {currentZoneLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5 text-[#747D89]" />}
+              {currentZoneLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5 text-[#527063]" />}
               {currentZoneLocked ? "Area Terkunci" : "Area Privat"}
             </button>
           )}
@@ -2097,9 +2109,9 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
         {/* Top-Center Proximity Call Bar (Floating Light) */}
         {nearbyPlayers.length > 0 && (
-          <div className="pointer-events-auto absolute top-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2">
+          <div className="pointer-events-auto absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 overflow-x-auto rounded-xl">
             {!autoListen && !listeningIn ? (
-              <div className="flex items-center gap-2.5 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3.5 py-2 text-xs text-[#20262E] shadow-md backdrop-blur-md">
+              <div className="flex items-center gap-2.5 rounded-2xl border border-[#E7E9ED] bg-[#fbfaf6] px-3.5 py-2 text-xs text-[#20262E] shadow-md">
                 <span>Percakapan dekat Anda ({nearbyPlayers.length} orang)</span>
                 <button
                   type="button"
@@ -2110,7 +2122,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-white/95 p-1.5 shadow-md backdrop-blur-md">
+              <div className="flex items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-[#fbfaf6] p-1.5 shadow-md">
                 {nearbyPlayers.slice(0, 4).map((peer) => (
                   <div
                     key={peer.userId}
@@ -2131,7 +2143,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                       onClick={() =>
                         setMutedConversations((prev) => new Set(prev).add(peer.userId))
                       }
-                      className="rounded-lg p-1 text-[#747D89] hover:bg-[#E25C65]/15 hover:text-[#E25C65]"
+                      className="rounded-lg p-1 text-[#527063] hover:bg-[#E25C65]/15 hover:text-[#E25C65]"
                     >
                       <VolumeX className="h-3.5 w-3.5" />
                     </button>
@@ -2156,7 +2168,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                         onClick={() =>
                           setJoinedPrivatePeers((prev) => new Set(prev).add(p.userId))
                         }
-                        className="rounded-xl border border-[#4F56DF]/30 bg-[#4F56DF]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#4F56DF] hover:bg-[#4F56DF]/20"
+                        className="rounded-xl border border-[#27624F]/30 bg-[#27624F]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#27624F] hover:bg-[#27624F]/20"
                       >
                         Gabung {p.displayName.split(" ")[0]}
                       </button>
@@ -2165,7 +2177,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   <button
                     type="button"
                     onClick={() => setMutedConversations(new Set())}
-                    className="rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px] font-semibold text-[#747D89] hover:text-[#20262E]"
+                    className="rounded-xl border border-[#E7E9ED] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px] font-semibold text-[#527063] hover:text-[#20262E]"
                   >
                     Bunyikan ({mutedConversations.size})
                   </button>
@@ -2180,7 +2192,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   onClick={() =>
                     setOfficeCallView((v) => (v === "office" ? "meeting" : "office"))
                   }
-                  className="rounded-xl bg-[#4F56DF] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6]"
+                  className="rounded-xl bg-[#27624F] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors duration-150 hover:bg-[#194937]"
                 >
                   {officeCallView === "office" ? "Meeting View" : "Office View"}
                 </button>
@@ -2193,18 +2205,18 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
         {selectedZoneCard && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute top-3.5 right-3.5 z-20 w-72 rounded-2xl border border-[#E7E9ED] bg-white/95 p-3.5 text-[#20262E] shadow-lg backdrop-blur-md"
+            className="pointer-events-auto fixed top-3.5 right-3.5 z-40 w-72 max-w-[calc(100vw-1.75rem)] rounded-xl border border-[#E7E9ED] bg-white p-3.5 text-[#20262E] shadow-lg sm:absolute sm:z-20 sm:max-w-[calc(100%-1.75rem)]"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#4F56DF]/10 text-[#4F56DF]">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F1F3F5] text-[#475569]">
                   <Armchair className="h-4 w-4" strokeWidth={1.75} />
                 </span>
                 <div>
                   <h3 className="text-[13px] font-semibold leading-tight text-[#20262E]">
                     {selectedZoneCard.name}
                   </h3>
-                  <p className="text-[11px] text-[#747D89]">
+                  <p className="text-[11px] text-[#475569]">
                     {selectedZoneCard.category}
                   </p>
                 </div>
@@ -2213,13 +2225,17 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 type="button"
                 onClick={() => setSelectedZoneCard(null)}
                 aria-label="Tutup kartu area"
-                className="rounded-lg p-1 text-[#9AA2AC] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                className="rounded-lg p-1 text-[#475569] hover:bg-[#F1F3F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-3 flex items-center gap-2">
+            <p className="mt-2.5 text-xs leading-relaxed text-[#475569]">
+              {selectedZoneCard.description}
+            </p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -2231,9 +2247,9 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   });
                   setBanner(`Berjalan menuju ${selectedZoneCard.name}...`);
                 }}
-                className="flex h-8 flex-1 items-center justify-center rounded-xl bg-[#4F56DF] px-3 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6] active:scale-[0.98]"
+                className="flex h-8 grow items-center justify-center rounded-lg bg-[#27624F] px-3 text-xs font-semibold whitespace-nowrap text-white transition-colors duration-150 hover:bg-[#194937] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#27624F]"
               >
-                Go to
+                Jalan ke sini
               </button>
               <button
                 type="button"
@@ -2246,23 +2262,30 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               </button>
               <button
                 type="button"
+                title="Hias meja saya"
+                aria-label="Hias meja saya"
                 onClick={() => setActiveModal("desk")}
-                title="Atur Meja / Area"
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#E7E9ED] bg-white text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] text-[#20262E] hover:bg-[#EEF1F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
               >
-                <PenTool className="h-3.5 w-3.5" />
+                <Sprout className="h-3.5 w-3.5" />
               </button>
+              {(user.role === "ADMIN" || user.role === "MAPMAKER") && (
+                <Link
+                  href="/studio"
+                  title="Edit denah kantor"
+                  aria-label="Edit denah kantor"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] text-[#20262E] hover:bg-[#EEF1F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
+                >
+                  <PenTool className="h-3.5 w-3.5" />
+                </Link>
+              )}
             </div>
-
-            <p className="mt-2.5 text-[11px] leading-relaxed text-[#747D89]">
-              {selectedZoneCard.description}
-            </p>
           </div>
         )}
 
         {/* Reminder Kalender 5 Menit Sebelum Acara */}
         {upcomingReminder && (
-          <div className="pointer-events-auto absolute top-14 right-3.5 z-20 flex items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3.5 py-2.5 text-xs text-[#20262E] shadow-lg backdrop-blur-md">
+          <div className="pointer-events-auto absolute top-14 right-3.5 z-20 flex items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-[#fbfaf6] px-3.5 py-2.5 text-xs text-[#20262E] shadow-lg">
             <span>Sebentar lagi: <strong>{upcomingReminder.title}</strong></span>
             {upcomingReminder.roomId && (
               <button
@@ -2280,7 +2303,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               <button
                 type="button"
                 onClick={() => router.push(`/meet/${upcomingReminder.meetingCode}`)}
-                className="rounded-lg bg-[#4F56DF] px-2.5 py-1 font-semibold text-white"
+                className="rounded-lg bg-[#27624F] px-2.5 py-1 font-semibold text-white"
               >
                 Join
               </button>
@@ -2288,7 +2311,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             <button
               type="button"
               onClick={() => setUpcomingReminder(null)}
-              className="text-[#9AA2AC] hover:text-[#20262E]"
+              className="text-[#68796E] hover:text-[#20262E]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -2301,7 +2324,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
             {socialRequests.map((req) => (
               <div
                 key={req.id}
-                className="flex items-center gap-2.5 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3.5 py-2.5 text-xs text-[#20262E] shadow-lg backdrop-blur-md"
+                className="flex items-center gap-2.5 rounded-2xl border border-[#E7E9ED] bg-[#fbfaf6] px-3.5 py-2.5 text-xs text-[#20262E] shadow-lg"
               >
                 <span>
                   <strong>{req.fromDisplayName}</strong>{" "}
@@ -2350,7 +2373,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                     });
                     setSocialRequests((prev) => prev.filter((r) => r.id !== req.id));
                   }}
-                  className="rounded-lg bg-[#F1F3F5] px-2 py-1 text-[#747D89] hover:text-[#20262E]"
+                  className="rounded-lg bg-[#F1F3F5] px-2 py-1 text-[#527063] hover:text-[#20262E]"
                 >
                   Tutup
                 </button>
@@ -2363,7 +2386,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
         {banner && (
           <div
             role="alert"
-            className="absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-[#E7E9ED] bg-white/95 px-4 py-2 text-xs font-medium text-[#20262E] shadow-md backdrop-blur-md"
+            className="absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-[#E7E9ED] bg-[#fbfaf6] px-4 py-2 text-xs font-medium text-[#20262E] shadow-md"
           >
             {banner}
           </div>
@@ -2373,7 +2396,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
         {(nearbyObject || seatedSeat) ? (
           <div className="pointer-events-auto absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
             {seatedSeat ? (
-              <div className="flex items-center gap-2 rounded-full border border-[#E7E9ED] bg-white/95 px-3.5 py-1.5 text-xs text-[#20262E] shadow-md backdrop-blur-md">
+              <div className="flex items-center gap-2 rounded-full border border-[#E7E9ED] bg-[#fbfaf6] px-3.5 py-1.5 text-xs text-[#20262E] shadow-md">
                 <span className="h-2 w-2 rounded-full bg-[#20A46B]" />
                 <span className="font-medium">Duduk di {seatedSeat.label}</span>
                 <button
@@ -2386,7 +2409,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                       seq: walkCounterRef.current,
                     });
                   }}
-                  className="rounded-full bg-[#F1F3F5] px-2.5 py-0.5 text-[11px] font-semibold text-[#4F56DF] hover:bg-[#E7E9ED]"
+                  className="rounded-full bg-[#F1F3F5] px-2.5 py-0.5 text-[11px] font-semibold text-[#27624F] hover:bg-[#E7E9ED]"
                 >
                   Berdiri
                 </button>
@@ -2397,9 +2420,9 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               <button
                 type="button"
                 onClick={() => handleInteract(nearbyObject.type, nearbyObject.id)}
-                className="flex items-center gap-2 rounded-full border border-[#E7E9ED] bg-white/95 px-4 py-1.5 text-xs font-semibold text-[#20262E] shadow-md backdrop-blur-md transition-colors duration-150 hover:bg-[#F1F3F5]"
+                className="flex items-center gap-2 rounded-full border border-[#E7E9ED] bg-[#fbfaf6] px-4 py-1.5 text-xs font-semibold text-[#20262E] shadow-md transition-colors duration-150 hover:bg-[#F1F3F5]"
               >
-                <kbd className="rounded bg-[#4F56DF] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                <kbd className="rounded bg-[#27624F] px-1.5 py-0.5 text-[10px] font-bold text-white">
                   X
                 </kbd>
                 <span>Buka {nearbyObject.label}</span>
@@ -2412,7 +2435,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
         {quickChatOpen && (
           <form
             onSubmit={handleSendQuickProximityChat}
-            className="pointer-events-auto absolute bottom-20 left-1/2 z-30 flex w-96 -translate-x-1/2 items-center gap-2 rounded-2xl border border-[#E7E9ED] bg-white/95 p-2 shadow-xl backdrop-blur-md"
+            className={styles.popover + " left-1/2 flex w-96 -translate-x-1/2 items-center gap-2 p-2"}
           >
             <span className="pl-2 text-xs font-bold text-[#20A46B]">/</span>
             <input
@@ -2423,11 +2446,11 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 if (e.key === "Escape") setQuickChatOpen(false);
               }}
               placeholder="Chat sekitar (muncul di atas avatar)..."
-              className="flex-1 bg-transparent text-xs text-[#20262E] placeholder-[#9AA2AC] focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-xs text-[#20262E] placeholder-[#68796E] focus-visible:outline-2 focus-visible:outline-[#27624F]"
             />
             <button
               type="submit"
-              className="rounded-xl bg-[#4F56DF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4148C6]"
+              className="rounded-xl bg-[#27624F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#194937]"
             >
               Kirim
             </button>
@@ -2436,7 +2459,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
 
         {/* Emote Bar Popover */}
         {showEmotes && (
-          <div className="pointer-events-auto absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#E7E9ED] bg-white/95 px-3 py-2 text-[#20262E] shadow-xl backdrop-blur-md">
+          <div className={styles.popover + " left-1/2 flex -translate-x-1/2 flex-wrap items-center gap-1 p-2"}>
             {emoteList.map((opt, idx) => (
               <button
                 key={opt.key}
@@ -2448,7 +2471,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 className="flex flex-col items-center rounded-xl px-2 py-1 transition-colors duration-150 hover:bg-[#F1F3F5]"
               >
                 <span className="text-lg">{opt.icon}</span>
-                <span className="text-[9px] text-[#747D89] tabular-nums">[{idx + 1}]</span>
+                <span className="text-[9px] text-[#527063] tabular-nums">[{idx + 1}]</span>
               </button>
             ))}
             <div className="mx-1 h-7 w-px bg-[#E7E9ED]" />
@@ -2462,7 +2485,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 });
               }}
               className={`rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                dancing ? "bg-[#4F56DF] text-white" : "hover:bg-[#F1F3F5]"
+                dancing ? "bg-[#27624F] text-white" : "hover:bg-[#F1F3F5]"
               }`}
               title="Dance (Z)"
             >
@@ -2483,9 +2506,9 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
         {showStatusMenu && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute bottom-20 left-1/2 z-30 w-60 -translate-x-52 rounded-2xl border border-[#E7E9ED] bg-white p-2.5 text-xs text-[#20262E] shadow-xl"
+            className={styles.popover + " " + styles.statusPopover + " w-60 p-2.5 text-xs"}
           >
-            <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[#747D89]">
+            <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[#527063]">
               Status Kehadiran
             </p>
             <div className="space-y-0.5">
@@ -2499,7 +2522,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   }}
                   className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition-colors duration-150 ${
                     status === opt.value
-                      ? "bg-[#4F56DF]/10 font-semibold text-[#4F56DF]"
+                      ? "bg-[#27624F]/10 font-semibold text-[#27624F]"
                       : "hover:bg-[#F1F3F5]"
                   }`}
                 >
@@ -2512,6 +2535,17 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               ))}
             </div>
             <div className="mt-2 space-y-0.5 border-t border-[#E7E9ED] pt-2">
+              <button
+                type="button"
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setShowStatusMenu(false);
+                  setSelfProfileCard({ x: rect.left + rect.width / 2, y: rect.top });
+                }}
+                className="flex w-full items-center rounded-xl px-2.5 py-1.5 text-left text-[#20262E] hover:bg-[#F1F3F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
+              >
+                Ringkasan profil
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -2540,9 +2574,9 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
         {showMoreMenu && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute bottom-20 left-1/2 z-30 w-64 translate-x-10 rounded-2xl border border-[#E7E9ED] bg-white p-2.5 text-xs text-[#20262E] shadow-xl"
+            className={styles.popover + " " + styles.morePopover + " w-64 p-2.5 text-xs"}
           >
-            <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[#747D89]">
+            <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[#527063]">
               Opsi Ruang &amp; Utilitas
             </p>
             <div className="space-y-0.5">
@@ -2552,10 +2586,10 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
               >
                 <span className="flex items-center gap-2">
-                  <Volume2 className="h-3.5 w-3.5 text-[#4F56DF]" />
+                  <Volume2 className="h-3.5 w-3.5 text-[#27624F]" />
                   Quiet Mode (1 tile)
                 </span>
-                <span className="text-[10px] text-[#747D89]">{quietMode ? "Aktif" : "Mati"}</span>
+                <span className="text-[10px] text-[#527063]">{quietMode ? "Aktif" : "Mati"}</span>
               </button>
 
               <button
@@ -2567,7 +2601,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   <Sparkles className="h-3.5 w-3.5 text-[#20A46B]" />
                   Auto-listen Percakapan
                 </span>
-                <span className="text-[10px] text-[#747D89]">{autoListen ? "Aktif" : "Chime"}</span>
+                <span className="text-[10px] text-[#527063]">{autoListen ? "Aktif" : "Chime"}</span>
               </button>
 
               <button
@@ -2582,10 +2616,10 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
               >
                 <span className="flex items-center gap-2">
-                  <Ghost className="h-3.5 w-3.5 text-[#747D89]" />
+                  <Ghost className="h-3.5 w-3.5 text-[#527063]" />
                   Ghost Mode (Ctrl+G)
                 </span>
-                <span className="text-[10px] text-[#747D89]">{ghostMode ? "Aktif" : "Mati"}</span>
+                <span className="text-[10px] text-[#527063]">{ghostMode ? "Aktif" : "Mati"}</span>
               </button>
 
               <button
@@ -2603,7 +2637,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                   <Compass className="h-3.5 w-3.5 text-amber-500" />
                   Go-kart (Shift)
                 </span>
-                <span className="text-[10px] text-[#747D89]">{goKart ? "Aktif" : "Mati"}</span>
+                <span className="text-[10px] text-[#527063]">{goKart ? "Aktif" : "Mati"}</span>
               </button>
 
               <div className="my-1.5 h-px bg-[#E7E9ED]" />
@@ -2614,10 +2648,10 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
               >
                 <span className="flex items-center gap-2">
-                  <Calendar className="h-3.5 w-3.5 text-[#4F56DF]" />
+                  <Calendar className="h-3.5 w-3.5 text-[#27624F]" />
                   Smart Status (Kalender)
                 </span>
-                <span className="text-[10px] text-[#747D89]">
+                <span className="text-[10px] text-[#527063]">
                   {smartStatusEnabled ? "Aktif" : "Mati"}
                 </span>
               </button>
@@ -2637,7 +2671,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                       <Users className="h-3.5 w-3.5 text-[#20A46B]" />
                       Area Tim Saling Mendengar
                     </span>
-                    <span className="text-[10px] text-[#747D89]">
+                    <span className="text-[10px] text-[#527063]">
                       {officeSettings.teamAreaAllHear ? "Aktif" : "Mati"}
                     </span>
                   </button>
@@ -2655,13 +2689,13 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                       <Lock className="h-3.5 w-3.5 text-amber-500" />
                       Kunci Otomatis Meja
                     </span>
-                    <span className="text-[10px] text-[#747D89]">
+                    <span className="text-[10px] text-[#527063]">
                       {officeSettings.autoLockDesks ? "Aktif" : "Mati"}
                     </span>
                   </button>
 
                   <div className="flex items-center justify-between px-2.5 py-1">
-                    <span className="flex items-center gap-2 text-[#747D89]">
+                    <span className="flex items-center gap-2 text-[#527063]">
                       <Shield className="h-3.5 w-3.5" />
                       Akses Tamu
                     </span>
@@ -2686,7 +2720,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               <div className="my-1.5 h-px bg-[#E7E9ED]" />
 
               <div className="flex items-center justify-between px-2.5 py-1">
-                <span className="flex items-center gap-2 text-[#747D89]">
+                <span className="flex items-center gap-2 text-[#527063]">
                   <Eye className="h-3.5 w-3.5" />
                   Tampilan
                 </span>
@@ -2703,7 +2737,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
               </div>
 
               <div className="flex items-center justify-between px-2.5 py-1">
-                <span className="flex items-center gap-2 text-[#747D89]">
+                <span className="flex items-center gap-2 text-[#527063]">
                   <Music className="h-3.5 w-3.5" />
                   Musik
                 </span>
@@ -2734,7 +2768,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 }}
                 className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
               >
-                <Camera className="h-3.5 w-3.5 text-[#747D89]" />
+                <Camera className="h-3.5 w-3.5 text-[#527063]" />
                 Photo Mode (Unduh PNG)
               </button>
 
@@ -2746,7 +2780,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 }}
                 className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
               >
-                <Minimize2 className="h-3.5 w-3.5 text-[#747D89]" />
+                <Minimize2 className="h-3.5 w-3.5 text-[#527063]" />
                 Mini Mode (Ctrl+M)
               </button>
 
@@ -2760,241 +2794,321 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
                 }}
                 className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-[#F1F3F5]"
               >
-                <Home className="h-3.5 w-3.5 text-[#747D89]" />
+                <Home className="h-3.5 w-3.5 text-[#527063]" />
                 Kembali ke Lobby
               </button>
             </div>
           </div>
         )}
 
-        {/* 4. BOTTOM COMMUNICATION DOCK (Floating Light Pill, Premium & Compact) */}
         <footer
-          onClick={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-[#E7E9ED] bg-white/95 px-2.5 py-1.5 text-[#20262E] shadow-lg backdrop-blur-md"
+          aria-label="Kontrol komunikasi kantor"
+          onClick={(event) => event.stopPropagation()}
+          className={styles.dock}
         >
-          {/* User Profile & Status Pill */}
           <button
+            ref={selfProfileTriggerRef}
             type="button"
             onClick={() => {
-              setShowStatusMenu((v) => !v);
+              setShowStatusMenu((visible) => !visible);
               setShowMoreMenu(false);
             }}
-            className="flex items-center gap-2 rounded-xl bg-[#F7F8FA] py-1 pr-2.5 pl-1.5 transition-colors duration-150 hover:bg-[#F1F3F5]"
-            title="Ubah status & profil"
+            aria-label={`${user.displayName} · ${activeStatusLabel}`}
+            aria-expanded={showStatusMenu}
+            title="Ubah status dan profil"
+            className={styles.dockAction}
           >
-            <div className="relative">
-              <MiniAvatar avatar={avatar} size={26} />
-              <span
-                className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${STATUS_DOT[status]}`}
-              />
+            <div className="relative shrink-0">
+              <MiniAvatar avatar={avatar} size={25} />
+              <span aria-hidden="true" className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#fbfaf6] ${STATUS_DOT[status]}`} />
             </div>
-            <div className="text-left leading-tight">
-              <p className="max-w-[84px] truncate text-[11px] font-semibold text-[#20262E]">
-                {user.displayName}
-              </p>
-              <p className="text-[10px] text-[#747D89]">{activeStatusLabel}</p>
-            </div>
-            <ChevronUp className="h-3.5 w-3.5 text-[#9AA2AC]" />
+            <span className="hidden min-w-0 text-left text-[11px] font-semibold leading-none sm:block">
+              <span className="block max-w-28 truncate">{user.displayName}</span>
+              <span className="mt-1 block text-[10px] font-medium text-[#527063]">{activeStatusLabel}</span>
+            </span>
+            <ChevronUp aria-hidden="true" className="hidden h-3.5 w-3.5 text-[#527063] sm:block" />
           </button>
 
-          {smartSuggestion && (
+          <div className={styles.mediaGroup} role="group" aria-label="Mikrofon dan kamera">
             <button
               type="button"
-              onClick={() => {
-                handleStatusChange("in_focus");
-                setSmartSuggestion(null);
-              }}
-              className="rounded-xl bg-[#4F56DF]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#4F56DF] hover:bg-[#4F56DF]/15"
-              title="Smart Status dari Kalender"
+              onClick={() => void handleToggleMedia("mic")}
+              aria-label={micOn ? "Bisukan mikrofon" : "Nyalakan mikrofon"}
+              aria-pressed={micOn}
+              title={micOn ? "Bisukan mikrofon" : "Nyalakan mikrofon"}
+              data-muted={!micOn ? "" : undefined}
+              className={styles.dockAction}
             >
-              {smartSuggestion}
+              {micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+              <span className="hidden text-xs font-semibold lg:inline">Mikrofon</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => void handleToggleMedia("cam")}
+              aria-label={camOn ? "Matikan kamera" : "Nyalakan kamera"}
+              aria-pressed={camOn}
+              title={camOn ? "Matikan kamera" : "Nyalakan kamera"}
+              className={styles.dockAction}
+            >
+              {camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+              <span className="hidden text-xs font-semibold lg:inline">Kamera</span>
+            </button>
+          </div>
 
-          <div className="mx-0.5 h-6 w-px bg-[#E7E9ED]" />
-
-          {/* Mic Toggle */}
-          <button
-            type="button"
-            onClick={() => void handleToggleMedia("mic")}
-            title="Mikrofon (Ctrl/Cmd + Shift + D)"
-            className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
-              micOn
-                ? "bg-[#20A46B] text-white hover:bg-[#1B8E5C]"
-                : "bg-[#E25C65]/12 text-[#E25C65] hover:bg-[#E25C65]/20"
-            }`}
-          >
-            {micOn ? <Mic className="h-4 w-4" strokeWidth={1.85} /> : <MicOff className="h-4 w-4" strokeWidth={1.85} />}
-            <span className="hidden sm:inline">{micOn ? "Mic On" : "Muted"}</span>
-          </button>
-
-          {/* Camera Toggle */}
-          <button
-            type="button"
-            onClick={() => void handleToggleMedia("cam")}
-            title="Kamera"
-            className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
-              camOn
-                ? "bg-[#20A46B] text-white hover:bg-[#1B8E5C]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
-          >
-            {camOn ? <Video className="h-4 w-4" strokeWidth={1.85} /> : <VideoOff className="h-4 w-4" strokeWidth={1.85} />}
-            <span className="hidden sm:inline">{camOn ? "Cam On" : "Cam"}</span>
-          </button>
-
-          {/* Raise Hand */}
           <button
             type="button"
             onClick={() => {
-              setHandRaised((h) => {
-                const next = !h;
+              setHandRaised((raised) => {
+                const next = !raised;
                 socketRef.current?.emit("player:state", { handRaised: next });
                 return next;
               });
             }}
-            title="Angkat Tangan"
-            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
-              handRaised
-                ? "bg-amber-400 text-[#20262E]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            aria-label="Angkat tangan"
+            aria-pressed={handRaised}
+            title="Angkat tangan"
+            className={styles.dockAction}
           >
-            <Hand className="h-4 w-4" strokeWidth={1.85} />
+            <Hand className="h-4 w-4" />
           </button>
-
-          {/* Emotes & Dance */}
           <button
             type="button"
-            onClick={() => setShowEmotes((v) => !v)}
-            title="Ekspresi, Dance & Confetti"
-            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
-              showEmotes
-                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            onClick={() => setShowEmotes((visible) => !visible)}
+            aria-label="Ekspresi avatar"
+            aria-expanded={showEmotes}
+            title="Ekspresi avatar"
+            className={styles.dockAction}
           >
-            <Smile className="h-4 w-4" strokeWidth={1.85} />
+            <Smile className="h-4 w-4" />
           </button>
-
-          {/* Quick Chat (/) */}
           <button
             type="button"
-            onClick={() => setQuickChatOpen((v) => !v)}
-            title="Chat Sekitar (/)"
-            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
-              quickChatOpen
-                ? "bg-[#20A46B]/15 text-[#20A46B]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            onClick={() => setQuickChatOpen((visible) => !visible)}
+            aria-label="Obrolan sekitar"
+            aria-expanded={quickChatOpen}
+            title="Obrolan sekitar (/)"
+            className={styles.dockAction}
           >
-            <MessageSquare className="h-4 w-4" strokeWidth={1.85} />
+            <MessageSquare className="h-4 w-4" />
           </button>
-
-          {/* More Menu */}
           <button
             type="button"
             onClick={() => {
-              setShowMoreMenu((v) => !v);
+              setShowMoreMenu((visible) => !visible);
               setShowStatusMenu(false);
             }}
+            aria-expanded={showMoreMenu}
+            aria-label="Opsi lainnya"
             title="Opsi lainnya"
-            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
-              showMoreMenu
-                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            className={styles.dockAction}
           >
-            <MoreHorizontal className="h-4 w-4" strokeWidth={1.85} />
+            <MoreHorizontal className="h-4 w-4" />
           </button>
-
-          <div className="mx-0.5 h-6 w-px bg-[#E7E9ED]" />
-
-          {/* Leave / Return to Space Launcher */}
+          <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[#e0e4d9]" />
           <Link
             href="/"
-            title="Keluar ke Peluncur Ruang"
-            aria-label="Keluar ke Peluncur Ruang"
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-[#E25C65] transition-[background-color,transform] duration-150 hover:bg-[#E25C65]/12 active:scale-[0.96]"
+            title="Kembali ke peluncur ruang"
+            aria-label="Kembali ke peluncur ruang"
+            className={`${styles.dockAction} text-[#9c443d]`}
           >
-            <LogOut className="h-4 w-4" strokeWidth={1.85} />
+            <LogOut className="h-4 w-4" />
           </Link>
         </footer>
 
-        {/* 5. FLOATING VERTICAL MAP CONTROLS (Kanan Bawah, Compact & Light) */}
-        <div className="pointer-events-auto absolute right-4 bottom-4 z-20 flex flex-col items-center gap-1 rounded-2xl border border-[#E7E9ED] bg-white/95 p-1.5 text-[#20262E] shadow-md backdrop-blur-md">
+        {smartSuggestion && (
           <button
             type="button"
-            onClick={() => setShowMinimap((v) => !v)}
-            title="Tampilkan / Sembunyikan Peta Mini"
-            aria-label="Peta Mini"
-            className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors duration-150 ${
-              showMinimap
-                ? "bg-[#4F56DF]/10 text-[#4F56DF]"
-                : "text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
-            }`}
+            onClick={() => {
+              handleStatusChange("in_focus");
+              setSmartSuggestion(null);
+            }}
+            className={`${styles.utilityAction} absolute bottom-18 left-3 z-20 bg-[#fbfaf6] text-[11px] font-semibold text-[#27624f]`}
+            title="Status pintar dari kalender"
           >
-            <MapIcon className="h-4 w-4" strokeWidth={1.75} />
+            {smartSuggestion}
           </button>
+        )}
 
+        <div className={styles.mapControls} role="group" aria-label="Kontrol denah">
           <button
             type="button"
-            onClick={() => setSnapToSelfSeq((s) => s + 1)}
-            title="Fokus ke Lokasi Saya (Ctrl/Cmd + L)"
-            aria-label="Fokus ke Lokasi Saya"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            onClick={() => setShowMinimap((visible) => !visible)}
+            aria-label="Peta mini"
+            aria-pressed={showMinimap}
+            title="Peta mini"
+            className={styles.utilityAction}
           >
-            <Crosshair className="h-4 w-4" strokeWidth={1.75} />
+            <MapIcon className="h-4 w-4" />
           </button>
-
-          <div className="my-0.5 h-px w-5 bg-[#E7E9ED]" />
-
           <button
             type="button"
-            aria-label="Perbesar"
-            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            onClick={focusOnSelf}
+            aria-label="Fokus ke lokasi saya"
+            title="Fokus ke lokasi saya"
+            className={styles.utilityAction}
           >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <Crosshair className="h-4 w-4" />
           </button>
-          <span className="text-[10px] font-semibold text-[#747D89] tabular-nums">
-            {Math.round(zoom * 100)}%
-          </span>
+          <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[#e0e4d9]" />
           <button
             type="button"
-            aria-label="Perkecil"
-            onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#747D89] transition-colors duration-150 hover:bg-[#F1F3F5] hover:text-[#20262E]"
+            aria-label="Perkecil denah"
+            title="Perkecil denah"
+            disabled={zoom <= MIN_OFFICE_ZOOM}
+            onClick={() => changeZoom(-0.15)}
+            className={styles.utilityAction}
           >
-            <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <Minus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Muat seluruh denah, skala ${Math.round(zoom * 100)} persen`}
+            aria-pressed={mapOverview === true}
+            title="Muat seluruh denah"
+            disabled={!roomData}
+            onClick={() => setMapOverview(true)}
+            className={`${styles.utilityAction} text-[11px] font-semibold tabular-nums`}
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{Math.round(zoom * 100)}%</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Perbesar denah"
+            title="Perbesar denah"
+            disabled={zoom >= MAX_OFFICE_ZOOM}
+            onClick={() => changeZoom(0.15)}
+            className={styles.utilityAction}
+          >
+            <Plus className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Floating Minimap (di kiri kontrol kanan bawah) */}
         {showMinimap && roomData && (
-          <OfficeMinimap
-            roomData={roomData}
-            players={players}
-            selfUserId={user.id}
-            proximityRadius={quietMode ? 1 : 5}
-            nearbyUserIds={nearbyPlayers.map((p) => p.userId)}
-            onClose={() => setShowMinimap(false)}
-          />
+          <div className={styles.mapPosition}>
+            <OfficeMinimap
+              roomData={roomData}
+              players={players}
+              selfUserId={user.id}
+              proximityRadius={quietMode ? 1 : 5}
+              nearbyUserIds={nearbyPlayers.map((player) => player.userId)}
+              onClose={() => setShowMinimap(false)}
+            />
+          </div>
         )}
 
         {followUserId && (
-          <div className="pointer-events-auto absolute bottom-20 left-4 z-20 flex items-center gap-2 rounded-xl border border-[#E7E9ED] bg-white/95 px-3 py-1.5 text-xs font-semibold text-[#20262E] shadow-md backdrop-blur-md">
+          <div className="pointer-events-auto absolute bottom-20 left-4 z-20 flex items-center gap-2 rounded-xl border border-[#E7E9ED] bg-[#fbfaf6] px-3 py-1.5 text-xs font-semibold text-[#20262E] shadow-md">
             <span>Sedang mengikuti rekan</span>
             <button
               type="button"
               onClick={() => setFollowUserId(null)}
-              className="rounded-lg bg-[#4F56DF] px-2 py-0.5 text-[10px] text-white"
+              className="rounded-lg bg-[#27624F] px-2 py-0.5 text-[10px] text-white"
             >
               Berhenti
             </button>
           </div>
         )}
       </main>
+      </div>
+
+      {selfProfileCard && (
+        <dialog
+          ref={selfProfileDialogRef}
+          aria-labelledby="self-profile-title"
+          onClose={() => {
+            setSelfProfileCard(null);
+            selfProfileTriggerRef.current?.focus();
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) event.currentTarget.close();
+          }}
+          style={{
+            left: `clamp(8px, ${selfProfileCard.x - 140}px, calc(100vw - min(20rem, 100vw - 16px) - 8px))`,
+            top: `clamp(8px, ${selfProfileCard.y + 12}px, max(8px, calc(100dvh - 17rem)))`,
+          }}
+          className="fixed m-0 max-h-[calc(100dvh-1rem)] w-[min(20rem,calc(100vw-1rem))] max-w-none overflow-auto rounded-xl border border-[#E7E9ED] bg-white text-[#20262E] shadow-xl backdrop:bg-slate-950/15"
+        >
+          <div className="p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-3">
+                <MiniAvatar avatar={avatar} size={42} />
+                <div className="min-w-0">
+                  <h2 id="self-profile-title" className="break-words text-sm font-semibold">
+                    {user.displayName}
+                  </h2>
+                  <p className="flex flex-wrap items-center gap-x-2 text-xs text-[#475569]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
+                      {activeStatusLabel}
+                    </span>
+                    <span>
+                      {new Intl.DateTimeFormat("id-ID", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      }).format(new Date())} waktu lokal
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => selfProfileDialogRef.current?.close()}
+                aria-label="Tutup kartu profil"
+                className="rounded-lg p-1 text-[#475569] hover:bg-[#F1F3F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#E7E9ED] pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  selfProfileDialogRef.current?.close();
+                  setActiveModal("profile");
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#27624F] px-3 text-xs font-semibold text-white hover:bg-[#194937] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#27624F]"
+              >
+                <UserCheck className="h-3.5 w-3.5" />
+                Edit profil
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selfProfileDialogRef.current?.close();
+                  setActiveModal("desk");
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E7E9ED] px-2 text-xs font-medium hover:bg-[#F1F3F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
+              >
+                <Sprout className="h-3.5 w-3.5" />
+                Meja saya
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selfProfileDialogRef.current?.close();
+                  setShowStatusMenu(true);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E7E9ED] px-2 text-xs font-medium hover:bg-[#F1F3F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
+              >
+                Status
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selfProfileDialogRef.current?.close();
+                  setActiveModal("calendar");
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[#475569] hover:bg-[#F1F3F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                Kalender dan integrasi
+              </button>
+            </div>
+          </div>
+        </dialog>
+      )}
 
       {/* Right-click Avatar Context Menu */}
       {contextMenu && (
@@ -3003,7 +3117,7 @@ export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeC
           className="fixed z-50 w-52 rounded-2xl border border-[#E7E9ED] bg-white p-1.5 text-xs text-[#20262E] shadow-xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="border-b border-[#E7E9ED] px-2.5 py-1.5 font-semibold text-[#4F56DF]">
+          <div className="border-b border-[#E7E9ED] px-2.5 py-1.5 font-semibold text-[#27624F]">
             {contextMenu.player.displayName}
           </div>
           <button

@@ -40,19 +40,21 @@ export function OfficeMinimap({
         const floor = roomData.tiles.floor[idx] ?? 1;
 
         if (wall > 0) {
-          ctx.fillStyle = "#475569";
+          ctx.fillStyle = "#566575";
         } else if (floor === 2) {
-          ctx.fillStyle = "#bbf7d0";
+          ctx.fillStyle = "#e3ecdf";
         } else if (floor === 6) {
-          ctx.fillStyle = "#38bdf8";
+          ctx.fillStyle = "#ecd7b8";
         } else if (floor === 7) {
-          ctx.fillStyle = "#b45309";
+          ctx.fillStyle = "#b98657";
         } else if (floor === 3) {
-          ctx.fillStyle = "#a5b4fc";
+          ctx.fillStyle = "#a4b9c5";
+        } else if (floor === 4) {
+          ctx.fillStyle = "#f3f4fa";
         } else if (floor === 5) {
-          ctx.fillStyle = "#94a3b8";
+          ctx.fillStyle = "#9cadac";
         } else {
-          ctx.fillStyle = "#f1e3ce";
+          ctx.fillStyle = "#eedbc4";
         }
         ctx.fillRect(x * SCALE, y * SCALE, SCALE, SCALE);
       }
@@ -64,10 +66,10 @@ export function OfficeMinimap({
       const sy = self.y * SCALE + SCALE / 2;
       ctx.beginPath();
       ctx.arc(sx, sy, proximityRadius * SCALE, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(16, 185, 129, 0.16)";
+      ctx.fillStyle = "rgba(39, 98, 79, 0.14)";
       ctx.fill();
       ctx.lineWidth = 1;
-      ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+      ctx.strokeStyle = "#27624f";
       ctx.stroke();
     }
 
@@ -78,7 +80,7 @@ export function OfficeMinimap({
       const isHearing = nearbyUserIds.includes(p.userId);
       ctx.beginPath();
       ctx.arc(px, py, isSelf ? 4 : isHearing ? 3.5 : 2.8, 0, Math.PI * 2);
-      ctx.fillStyle = isSelf ? "#10b981" : isHearing ? "#38bdf8" : "#f59e0b";
+      ctx.fillStyle = isSelf ? "#27624f" : isHearing ? "#3975a0" : "#c08632";
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#0f172a";
@@ -87,36 +89,37 @@ export function OfficeMinimap({
   }, [roomData, players, selfUserId, proximityRadius, nearbyUserIds]);
 
   return (
-    <div className="fixed right-16 bottom-20 z-20 rounded-2xl border border-[#E7E9ED] bg-white/95 p-3 text-[#20262E] shadow-lg backdrop-blur-md">
-      <div className="mb-2 flex items-center justify-between gap-4">
-        <span className="text-[11px] font-semibold text-[#20262E]">
+    <section aria-label="Peta mini kantor" className="w-56 max-w-[calc(100vw-4rem)] rounded-xl border border-[#e0e4d9] bg-[#fbfaf6] p-2.5 text-[#222e29] shadow-md">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <span className="text-xs font-semibold">
           Peta Mini
         </span>
         <button
           type="button"
           onClick={onClose}
-          className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#747D89] hover:bg-[#F1F3F5] hover:text-[#20262E]"
+          className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-[#527063] hover:bg-[#e6efe6] focus-visible:outline-2 focus-visible:outline-[#27624f]"
         >
           Tutup
         </button>
       </div>
       <canvas
         ref={canvasRef}
+        aria-hidden="true"
         width={roomData.size.w * SCALE}
         height={roomData.size.h * SCALE}
-        className="rounded-lg border border-[#E7E9ED]"
+        className="h-auto max-h-[25vh] w-full rounded-md border border-[#e0e4d9] object-contain [image-rendering:pixelated]"
       />
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-[#747D89]">
+      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] font-medium text-[#527063]">
         <span className="flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full bg-[#20A46B]" /> Kamu
+          <span className="h-2 w-2 rounded-full bg-[#27624f]" /> Kamu
         </span>
         <span className="flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full bg-[#4F56DF]" /> Mendengar ({nearbyUserIds.length})
+          <span className="h-2 w-2 rounded-full bg-[#3975a0]" /> Terdengar ({nearbyUserIds.length})
         </span>
         <span className="flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full bg-amber-400" /> Lainnya
+          <span className="h-2 w-2 rounded-full bg-[#c08632]" /> Lainnya
         </span>
       </div>
-    </div>
+    </section>
   );
 }
