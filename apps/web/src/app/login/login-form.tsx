@@ -49,11 +49,13 @@ export function LoginForm({
   roomCount = 0,
   activeEventTitle = null,
   idleLoggedOut = false,
+  redirectPath = "/",
 }: {
   showDemoAccounts: boolean;
   roomCount?: number;
   activeEventTitle?: string | null;
   idleLoggedOut?: boolean;
+  redirectPath?: string;
 }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -80,7 +82,7 @@ export function LoginForm({
         return;
       }
 
-      router.push("/");
+      router.push(redirectPath);
       router.refresh();
     } catch {
       setError("Tidak dapat terhubung ke peladen. Pastikan layanan berjalan.");

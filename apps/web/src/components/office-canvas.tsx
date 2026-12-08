@@ -99,6 +99,7 @@ export interface OfficeCanvasProps {
   onToggleDance: () => void;
   onTriggerConfetti: () => void;
   onAvatarContextMenu: (player: PlayerSnapshot, clientX: number, clientY: number) => void;
+  initialLocationId?: string;
   onZoomChange: (nextZoom: number) => void;
   onNearbyObjectChange?: (obj: { id: string; type: string; label: string } | null) => void;
   onSeatedChange?: (seat: { id: string; type: string; label: string; x: number; y: number } | null) => void;
@@ -371,6 +372,7 @@ export function OfficeCanvas({
   onToggleDance,
   onTriggerConfetti,
   onAvatarContextMenu,
+  initialLocationId,
   onZoomChange,
   onNearbyObjectChange,
   onSeatedChange,
@@ -379,6 +381,7 @@ export function OfficeCanvas({
   onZoneCardSelect,
 }: OfficeCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const initialLocationRef = useRef(initialLocationId);
   const playersRef = useRef<PlayerSnapshot[]>(players);
   const zoomRef = useRef<number>(zoom);
   const viewModeRef = useRef<ViewMode>(viewMode);
@@ -557,6 +560,27 @@ export function OfficeCanvas({
 
     let game: Phaser.Game | null = null;
     const visuals = new Map<string, RemoteVisual>();
+    function getObjectCard(object: RoomData["objects"][number]) {
+      const { x, y, type } = object;
+      const zone = roomData.zones.find((z) => x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h);
+      const isSeat = SEAT_TYPES.has(type);
+      const name = zone?.name ?? object.label ?? (isSeat ? getSeatLabel(type) : type.replaceAll("_", " "));
+      const category = isSeat
+        ? type.startsWith("sofa") || type === "beanbag"
+          ? "Coworking Area"
+          : zone?.type === "meeting_room" ? "Meeting Room" : "Seating & Lounge"
+        : zone ? "Workspace Area" : "Office Element";
+      return {
+        id: `object:${object.id}`,
+        name,
+        category,
+        description: isSeat
+          ? `Menuju ke ${name} untuk duduk dan berkolaborasi.`
+          : `Menuju ke ${name} di area kantor.`,
+        targetX: x,
+        targetY: isSeat ? y : Math.min(roomData.size.h - 1, y + 1),
+      };
+    }
     const spawnTile = roomData.spawns[0] ?? { x: 2, y: 2 };
     let selfPos = {
       x: spawnTile.x * TILE_SIZE + TILE_SIZE / 2,
@@ -1210,8 +1234,18 @@ export function OfficeCanvas({
                 targetX: Math.floor(z.x + z.w / 2),
                 targetY: Math.floor(z.y + z.h / 2),
               }));
+        const sharedLocationId = initialLocationRef.current;
+        initialLocationRef.current = undefined;
         for (const zl of zoneLabels) {
           if (zl.x < roomData.size.w && zl.y < roomData.size.h) {
+            const card = {
+              id: `zone:${zl.id}`,
+              name: zl.text,
+              category: zl.category,
+              description: zl.description,
+              targetX: zl.targetX,
+              targetY: zl.targetY,
+            };
             const zText = this.add
               .text(zl.x * TILE_SIZE, zl.y * TILE_SIZE, zl.text, {
                 fontFamily: "system-ui, -apple-system, sans-serif",
@@ -1225,15 +1259,17 @@ export function OfficeCanvas({
               .setDepth(45)
               .setInteractive({ useHandCursor: true });
             zText.on("pointerdown", () => {
-              callbacksRef.current.onZoneCardSelect?.({
-                id: zl.id,
-                name: zl.text,
-                category: zl.category,
-                description: zl.description,
-                targetX: zl.targetX,
-                targetY: zl.targetY,
-              });
+              callbacksRef.current.onZoneCardSelect?.(card);
             });
+            if (sharedLocationId === card.id) {
+              callbacksRef.current.onZoneCardSelect?.(card);
+            }
+          }
+        }
+        if (sharedLocationId?.startsWith("object:")) {
+          const sharedObject = roomData.objects.find((object) => `object:${object.id}` === sharedLocationId);
+          if (sharedObject) {
+            callbacksRef.current.onZoneCardSelect?.(getObjectCard(sharedObject));
           }
         }
 
@@ -1399,6 +1435,7 @@ export function OfficeCanvas({
             (o) => SEAT_TYPES.has(o.type) && o.x === tx && o.y === ty,
           );
           if (clickedSeat) {
+            callbacksRef.current.onZoneCardSelect?.(getObjectCard(clickedSeat));
             if (this.virtualSeat) {
               selfPos.x = this.virtualSeat.returnX;
               selfPos.y = this.virtualSeat.returnY;
@@ -1422,6 +1459,19 @@ export function OfficeCanvas({
               selfPos.y = clickedSeat.y * TILE_SIZE + TILE_SIZE / 2;
               playSitSound();
             }
+            return;
+          }
+
+          // Klik pada elemen / furnitur dekoratif lainnya -> tampilkan kartu info area/elemen
+          const clickedDecor = roomData.objects.find(
+            (o) =>
+              o.x === tx &&
+              o.y === ty &&
+              !INTERACTIVE_TYPES.has(o.type) &&
+              !SEAT_TYPES.has(o.type),
+          );
+          if (clickedDecor) {
+            callbacksRef.current.onZoneCardSelect?.(getObjectCard(clickedDecor));
             return;
           }
 

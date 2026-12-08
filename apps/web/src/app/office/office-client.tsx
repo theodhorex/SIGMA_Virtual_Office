@@ -63,6 +63,7 @@ import {
   isSpotlightTile,
 } from "@virtual-office/domain";
 import { OfficeMediaController } from "@/lib/office-media";
+import { officeLocationPath } from "@/lib/office-link";
 import {
   DEFAULT_AVATAR_CONFIG,
   type AppStatus,
@@ -128,6 +129,7 @@ interface OfficeClientProps {
     role: "MEMBER" | "ADMIN" | "MAPMAKER" | "MODERATOR";
   };
   initialRoomId: string;
+  initialLocationId?: string;
 }
 
 type ActiveModal =
@@ -178,7 +180,7 @@ const DEFAULT_EMOTES: Array<{ key: EmoteKey; icon: string; label: string }> = [
   { key: "laugh", icon: "😂", label: "Ketawa" },
 ];
 
-export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
+export function OfficeClient({ user, initialRoomId, initialLocationId }: OfficeClientProps) {
   const router = useRouter();
   const [roomId, setRoomId] = useState(initialRoomId);
   const [activeRoomDbId, setActiveRoomDbId] = useState(initialRoomId);
@@ -466,8 +468,9 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
     async function loadRoom() {
       setLoading(true);
       setPlayers([]);
+      setSelectedZoneCard(null);
       try {
-        const res = await fetch(`/api/rooms/${roomId}`);
+        const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`);
         const data = (await res.json()) as {
           room?: { id: string; name: string; data: RoomData };
           error?: string;
@@ -1227,13 +1230,29 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
     );
   }, [players, peopleSearch]);
 
-  const handleCopyInviteLink = () => {
-    if (typeof window === "undefined") return;
-    const url = `${window.location.origin}/office?room=${encodeURIComponent(roomId)}`;
-    void navigator.clipboard?.writeText(url);
-    setCopiedInvite(true);
-    setTimeout(() => setCopiedInvite(false), 2000);
-  };
+  async function handleCopyInviteLink() {
+    const url = new URL(officeLocationPath(roomId), window.location.origin);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      setBanner("Tautan undangan tidak dapat disalin.");
+    }
+  }
+
+  async function copyLocationLink() {
+    if (!selectedZoneCard) return;
+    const url = new URL(officeLocationPath(roomId, selectedZoneCard.id), window.location.origin);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      const notice = `Tautan ${selectedZoneCard.name} disalin.`;
+      setBanner(notice);
+      setTimeout(() => setBanner((current) => current === notice ? null : current), 2600);
+    } catch {
+      setBanner("Tautan lokasi tidak dapat disalin.");
+    }
+  }
 
   // Mini mode view (PRD Seksi 11)
   if (miniMode) {
@@ -1970,6 +1989,7 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
           <OfficeCanvas
             roomId={activeRoomDbId}
             roomData={roomData}
+            initialLocationId={roomId === initialRoomId ? initialLocationId : undefined}
             selfUserId={user.id}
             players={players}
             zoom={zoom}
@@ -2214,6 +2234,15 @@ export function OfficeClient({ user, initialRoomId }: OfficeClientProps) {
                 className="flex h-8 flex-1 items-center justify-center rounded-xl bg-[#4F56DF] px-3 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#4148C6] active:scale-[0.98]"
               >
                 Go to
+              </button>
+              <button
+                type="button"
+                title="Salin tautan lokasi"
+                aria-label="Salin tautan lokasi"
+                onClick={() => void copyLocationLink()}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E7E9ED] bg-[#F7F8FA] text-[#20262E] hover:bg-[#EEF1F5] focus-visible:outline-2 focus-visible:outline-[#27624F]"
+              >
+                <Link2 className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
