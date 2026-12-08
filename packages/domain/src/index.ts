@@ -2,6 +2,7 @@ import { DAILY_MINI_GAME_COIN_LIMIT } from "@virtual-office/shared";
 
 export * from "./movement.js";
 export * from "./economy.js";
+export * from "./proximity.js";
 
 /**
  * Menghitung jumlah koin reward yang masih dapat diberikan dari mini game

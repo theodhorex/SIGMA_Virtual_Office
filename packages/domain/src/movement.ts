@@ -1,5 +1,7 @@
 import {
+  GOKART_SPEED_MULTIPLIER,
   MAX_SPEED_TILES_PER_SECOND,
+  SPEED_BOOST_MULTIPLIER,
   type RoomData,
 } from "@virtual-office/shared";
 
@@ -19,12 +21,12 @@ export function isTileWalkable(
     return false;
   }
 
-  const wallIndex = tileY * room.size.w + tileX;
-  if ((room.tiles.wall[wallIndex] ?? 0) !== 0) {
+  const idx = tileY * room.size.w + tileX;
+  if ((room.tiles.wall[idx] ?? 0) !== 0) {
     return false;
   }
-  // Air kolam (floor === 6) tidak dapat diinjak langsung; gunakan jembatan (7).
-  if ((room.tiles.floor[wallIndex] ?? 1) === 6) {
+
+  if (room.effects?.impassable?.includes(idx)) {
     return false;
   }
 
@@ -61,6 +63,37 @@ export function isPositionWalkable(
   return true;
 }
 
+export function isSpotlightTile(room: RoomData, x: number, y: number): boolean {
+  const tileX = Math.round(x);
+  const tileY = Math.round(y);
+  if (tileX < 0 || tileY < 0 || tileX >= room.size.w || tileY >= room.size.h) {
+    return false;
+  }
+  const idx = tileY * room.size.w + tileX;
+  if (room.effects?.spotlight?.includes(idx)) {
+    return true;
+  }
+  return room.zones.some(
+    (z) =>
+      z.type === "spotlight" &&
+      tileX >= z.x &&
+      tileX < z.x + z.w &&
+      tileY >= z.y &&
+      tileY < z.y + z.h,
+  );
+}
+
+export function isSpeedBoostTile(room: RoomData, x: number, y: number): boolean {
+  const tileX = Math.round(x);
+  const tileY = Math.round(y);
+  if (tileX < 0 || tileY < 0 || tileX >= room.size.w || tileY >= room.size.h) {
+    return false;
+  }
+  const idx = tileY * room.size.w + tileX;
+  return Boolean(room.effects?.speedBoost?.includes(idx)) ||
+    room.objects.some((obj) => obj.type === "speed_boost" && obj.x === tileX && obj.y === tileY);
+}
+
 export interface MoveValidationInput {
   room: RoomData;
   fromX: number;
@@ -68,6 +101,7 @@ export interface MoveValidationInput {
   toX: number;
   toY: number;
   elapsedMs: number;
+  goKart?: boolean;
 }
 
 export function validatePlayerMove(input: MoveValidationInput): {
@@ -80,7 +114,12 @@ export function validatePlayerMove(input: MoveValidationInput): {
 
   // Beri toleransi 250ms untuk jitter jaringan sambil tetap mencegah teleport.
   const effectiveSeconds = Math.max(input.elapsedMs, 100) / 1000 + 0.25;
-  const maxDistance = MAX_SPEED_TILES_PER_SECOND * effectiveSeconds;
+  let speedMultiplier = 1;
+  if (input.goKart) speedMultiplier = GOKART_SPEED_MULTIPLIER;
+  if (isSpeedBoostTile(input.room, input.fromX, input.fromY) || isSpeedBoostTile(input.room, input.toX, input.toY)) {
+    speedMultiplier = Math.max(speedMultiplier, SPEED_BOOST_MULTIPLIER);
+  }
+  const maxDistance = MAX_SPEED_TILES_PER_SECOND * speedMultiplier * effectiveSeconds;
 
   if (distance > maxDistance) {
     return { valid: false, reason: "speed" };
