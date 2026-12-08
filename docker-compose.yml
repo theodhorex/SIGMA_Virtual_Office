@@ -30,8 +30,20 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-dev-auth-secret-minimal-32-karakter}
       NEXT_PUBLIC_REALTIME_URL: http://localhost:3001
       REALTIME_TOKEN_SECRET: ${REALTIME_TOKEN_SECRET:-dev-realtime-secret}
+      LIVEKIT_URL: ws://livekit:7880
+      NEXT_PUBLIC_LIVEKIT_URL: ws://localhost:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret}
     ports:
       - "3000:3000"
+
+  livekit:
+    image: livekit/livekit-server:latest
+    command: --dev
+    restart: unless-stopped
+    ports:
+      - "7880:7880"
+      - "7881:7881"
 
   realtime:
     build:
