@@ -10,6 +10,14 @@ datasource db {
 enum UserRole {
   MEMBER
   ADMIN
+  MAPMAKER
+  MODERATOR
+}
+
+enum DeskPrivacyMode {
+  OPEN
+  PRIVATE
+  AUTO_LOCK
 }
 
 enum InviteType {
@@ -72,18 +80,31 @@ enum ParticipantLobbyStatus {
   REJECTED
 }
 
+enum GuestPolicy {
+  REQUEST
+  LINK_ONLY
+  CLOSED
+}
+
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  displayName  String
-  role         UserRole @default(MEMBER)
-  isActive     Boolean  @default(true)
-  lastRoomId   String?
-  lastX        Int?
-  lastY        Int?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                String   @id @default(cuid())
+  email             String   @unique
+  passwordHash      String
+  displayName       String
+  role              UserRole @default(MEMBER)
+  isActive          Boolean  @default(true)
+  jobTitle          String?
+  bio               String?
+  customStatusEmoji String?
+  customStatusText  String?
+  appStatus         String   @default("none")
+  themePreference   String   @default("system")
+  spotifyTrack      String?
+  lastRoomId        String?
+  lastX             Int?
+  lastY             Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   invites             Invite[]
   avatarConfig        AvatarConfig?
@@ -96,6 +117,12 @@ model User {
   meetingParticipants MeetingParticipant[]
   auditLogs           AuditLog[]        @relation("AuditActor")
   createdRoomVersions RoomVersion[]
+  deskAssignments     DeskAssignment[]
+  authoredDeskNotes   DeskNote[]        @relation("DeskNoteAuthor")
+  receivedDeskNotes   DeskNote[]        @relation("DeskNoteRecipient")
+  chatMessages        ChatMessage[]
+  calendarEvents      CalendarEvent[]
+  meetingNotes        MeetingNote[]
 }
 
 model Invite {
@@ -113,14 +140,15 @@ model Invite {
 }
 
 model AvatarConfig {
-  id        String   @id @default(cuid())
-  userId    String   @unique
-  body      String
-  hair      String
-  top       String
-  bottom    String
-  accessory String?
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  body       String
+  hair       String
+  top        String
+  bottom     String
+  accessory  String?
+  customSkin String?
+  updatedAt  DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -304,4 +332,121 @@ model AuditLog {
   actor User @relation("AuditActor", fields: [actorId], references: [id])
 
   @@index([createdAt])
+}
+
+model DeskAssignment {
+  id          String          @id @default(cuid())
+  roomId      String
+  deskId      String
+  userId      String
+  privacyMode DeskPrivacyMode @default(OPEN)
+  color       String          @default("#6366f1")
+  decorations Json            @default("[]")
+  updatedAt   DateTime        @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, deskId])
+  @@unique([userId])
+}
+
+model DeskNote {
+  id          String   @id @default(cuid())
+  roomId      String
+  deskId      String
+  authorId    String
+  recipientId String
+  giftIcon    String   @default("🎁")
+  message     String
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  author    User @relation("DeskNoteAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  recipient User @relation("DeskNoteRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, isRead])
+  @@index([roomId, deskId])
+}
+
+model ChatChannel {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  isPrivate Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  messages ChatMessage[]
+}
+
+model ChatMessage {
+  id            String   @id @default(cuid())
+  channelId     String?
+  dmKey         String?
+  parentId      String?
+  senderId      String
+  text          String
+  attachmentUrl String?
+  reactions     Json     @default("{}")
+  createdAt     DateTime @default(now())
+
+  channel ChatChannel?  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  sender  User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  parent  ChatMessage?  @relation("ChatThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies ChatMessage[] @relation("ChatThread")
+
+  @@index([channelId, createdAt])
+  @@index([dmKey, createdAt])
+  @@index([parentId])
+}
+
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  roomId      String?
+  meetingCode String?
+  externalUrl String?
+  startsAt    DateTime
+  endsAt      DateTime
+  creatorId   String
+  attendees   Json     @default("[]")
+  createdAt   DateTime @default(now())
+
+  creator User @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([startsAt])
+}
+
+model MeetingNote {
+  id          String   @id @default(cuid())
+  meetingId   String
+  transcript  String
+  aiSummary   String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([meetingId])
+}
+
+model SpaceEvent {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  title        String
+  description  String
+  announcement String?
+  startsAt     DateTime
+  endsAt       DateTime
+  agenda       Json     @default("[]")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+model OfficeSettings {
+  id              String      @id @default("default")
+  guestPolicy     GuestPolicy @default(REQUEST)
+  teamAreaAllHear Boolean     @default(false)
+  autoLockDesks   Boolean     @default(false)
+  updatedAt       DateTime    @updatedAt
 }
