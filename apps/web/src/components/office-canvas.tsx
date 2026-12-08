@@ -1138,59 +1138,78 @@ export function OfficeCanvas({
           }
         }
 
-        // Label zona interaktif bergaya Gather Town (klik untuk buka kartu info + Go to)
-        const zoneLabels = [
-          {
-            id: "team-product",
-            x: 13.5,
-            y: 11.4,
-            text: "Tim Produk",
-            category: "Team Area",
-            description: "Area kerja utama Tim Produk. Duduk di meja untuk berkolaborasi.",
-            targetX: 13,
-            targetY: 15,
-          },
-          {
-            id: "central-couches",
-            x: 22,
-            y: 11.75,
-            text: "Central Couches",
-            category: "Coworking Area",
-            description: "Menuju ke Central Couches untuk memulai sesi diskusi santai.",
-            targetX: 22,
-            targetY: 16,
-          },
-          {
-            id: "team-creative",
-            x: 31.5,
-            y: 11.4,
-            text: "Tim Kreatif",
-            category: "Team Area",
-            description: "Meja kerja Tim Kreatif dan desain visual.",
-            targetX: 31,
-            targetY: 15,
-          },
-          {
-            id: "garden-pond",
-            x: 22,
-            y: 3.1,
-            text: "Taman & Kolam Koi",
-            category: "Quiet Zone",
-            description: "Area fokus terbuka dengan suasana taman dan kolam koi.",
-            targetX: 21,
-            targetY: 7,
-          },
-          {
-            id: "meeting-big",
-            x: 34.5,
-            y: 21.1,
-            text: "Ruang Rapat Besar",
-            category: "Meeting Room",
-            description: "Ruang rapat privat berkapasitas besar untuk diskusi terfokus.",
-            targetX: 34,
-            targetY: 23,
-          },
-        ];
+        // Label zona interaktif: hanya tampilkan label Kantor Utama bila fitur aslinya ada di peta
+        const isMainLobbyLayout = roomData.objects.some((o) => o.id === "koi-pond-main");
+        const zoneLabels = isMainLobbyLayout
+          ? [
+              {
+                id: "team-product",
+                x: 13.5,
+                y: 11.4,
+                text: "Tim Produk",
+                category: "Team Area",
+                description: "Area kerja utama Tim Produk. Duduk di meja untuk berkolaborasi.",
+                targetX: 13,
+                targetY: 15,
+              },
+              {
+                id: "central-couches",
+                x: 22,
+                y: 11.75,
+                text: "Central Couches",
+                category: "Coworking Area",
+                description: "Menuju ke Central Couches untuk memulai sesi diskusi santai.",
+                targetX: 22,
+                targetY: 16,
+              },
+              {
+                id: "team-creative",
+                x: 31.5,
+                y: 11.4,
+                text: "Tim Kreatif",
+                category: "Team Area",
+                description: "Meja kerja Tim Kreatif dan desain visual.",
+                targetX: 31,
+                targetY: 15,
+              },
+              {
+                id: "garden-pond",
+                x: 22,
+                y: 3.1,
+                text: "Taman & Kolam Koi",
+                category: "Quiet Zone",
+                description: "Area fokus terbuka dengan suasana taman dan kolam koi.",
+                targetX: 21,
+                targetY: 7,
+              },
+              {
+                id: "meeting-big",
+                x: 34.5,
+                y: 21.1,
+                text: "Ruang Rapat Besar",
+                category: "Meeting Room",
+                description: "Ruang rapat privat berkapasitas besar untuk diskusi terfokus.",
+                targetX: 34,
+                targetY: 23,
+              },
+            ]
+          : roomData.zones
+              .filter((z) => z.name && z.type !== "spotlight")
+              .map((z) => ({
+                id: z.id,
+                x: z.x + z.w / 2,
+                y: Math.max(0.6, z.y - 0.35),
+                text: z.name!,
+                category:
+                  z.type === "meeting_room"
+                    ? "Meeting Room"
+                    : z.type === "team"
+                      ? "Team Area"
+                      : "Private Area",
+                description: `Menuju ke ${z.name} (${z.w}×${z.h} petak).`,
+                targetX: Math.floor(z.x + z.w / 2),
+                targetY: Math.floor(z.y + z.h / 2),
+              }));
         for (const zl of zoneLabels) {
           if (zl.x < roomData.size.w && zl.y < roomData.size.h) {
             const zText = this.add
