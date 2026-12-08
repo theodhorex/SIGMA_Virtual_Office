@@ -42,6 +42,10 @@ Aplikasi kantor virtual 2D multipemain dengan Next.js, Phaser 3, Socket.IO, dan 
 - **Fase 4 (Koin & Misi):** Ledger transaksi *append-only* idempoten, batas harian mini game (100 koin), misi otomatis & manual dengan persetujuan Admin, serta koreksi koin Admin.
 - **Fase 5 (Mini Game Kuis & Peringkat):** Kuis solo 5 soal (15 detik/soal dihitung server, kunci jawaban tidak dikirim sebelum dijawab), bank soal Admin, dan papan peringkat Asia/Jakarta.
 - **Fase 6 (Hardening):** Header keamanan HTTP, skrip *load test* 50 bot (`scripts/load-test-realtime.mjs`), dan skrip backup PostgreSQL (`scripts/backup-db.sh`).
+- **V2 (Fase 7–8 — Meeting, Proximity, Chat, & Toko):**
+  - Obrolan teks per ruangan (`chat:send`/`chat:message`), Toko Item Avatar atomik (`/api/shop/*`), multi-ruangan berportal, dan Panel Admin 4 tab (`/admin/users`).
+  - Rapat daring (`/meet/{code}`) dengan halaman *pre-join*, ruang tunggu tamu (*guest lobby* tanpa token sebelum disetujui), kontrol host, dan integrasi LiveKit.
+  - Obrolan suara/video berbasis jarak (`<= 3` sambung, `> 4` putus, volume adaptif, isolasi zona privat divalidasi server di `/api/media-token`, status `Busy` memutus sambungan otomatis).
 
 ## Perintah Verifikasi
 
