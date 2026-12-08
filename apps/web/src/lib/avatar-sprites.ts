@@ -47,7 +47,7 @@ const BOTTOM_PALETTE: Record<
   "bottom-4": { base: "#6b4f3a", shoe: "#3e2c1e" },
 };
 
-const OUTLINE = "#1c222e";
+const OUTLINE = "#3E4952";
 
 /**
  * Menggambar satu frame avatar pixel art berlapis (32x32) bergaya chibi-office
@@ -60,6 +60,7 @@ export function drawLayeredAvatarFrame(
   walkFrame: number,
   offsetX = 0,
   offsetY = 0,
+  seated = false,
 ): void {
   const avatar = AvatarConfigSchema.safeParse(rawAvatar).success
     ? AvatarConfigSchema.parse(rawAvatar)
@@ -70,45 +71,90 @@ export function drawLayeredAvatarFrame(
   const top = TOP_PALETTE[avatar.top];
   const bottom = BOTTOM_PALETTE[avatar.bottom];
 
-  const bob = walkFrame === 1 ? -1 : walkFrame === 2 ? -1 : 0;
-  const leftStep = walkFrame === 1 ? 2 : walkFrame === 2 ? -1 : 0;
-  const rightStep = walkFrame === 2 ? 2 : walkFrame === 1 ? -1 : 0;
+  const bob = seated ? 2 : walkFrame === 1 ? -1 : walkFrame === 2 ? -1 : 0;
+  const leftStep = seated ? 0 : walkFrame === 1 ? 2 : walkFrame === 2 ? -1 : 0;
+  const rightStep = seated ? 0 : walkFrame === 2 ? 2 : walkFrame === 1 ? -1 : 0;
 
   ctx.save();
   ctx.translate(offsetX, offsetY);
 
-  // Bayangan elips lembut di lantai
+  // Bayangan elips lembut di lantai (lebih rapat saat duduk)
   ctx.fillStyle = "rgba(15, 23, 42, 0.22)";
-  ctx.fillRect(9, 28, 14, 3);
-  ctx.fillRect(11, 27, 10, 4);
+  ctx.fillRect(9, seated ? 26 : 28, 14, 3);
+  ctx.fillRect(11, seated ? 25 : 27, 10, 4);
+
+  // Jika pengguna memakai Custom Pixel Skin (16x16), gambar langsung di atas kanvas 32x32
+  if (avatar.customSkin) {
+    const pixels = avatar.customSkin.split(",");
+    if (pixels.length === 256) {
+      ctx.translate(0, bob);
+      const maxRow = seated ? 14 : 16;
+      for (let py = 0; py < maxRow; py++) {
+        for (let px = 0; px < 16; px++) {
+          const drawX = direction === "left" ? 15 - px : px;
+          const color = pixels[py * 16 + px];
+          if (color && color.startsWith("#")) {
+            ctx.fillStyle = color;
+            ctx.fillRect(drawX * 2, py * 2, 2, 2);
+          }
+        }
+      }
+      ctx.restore();
+      return;
+    }
+  }
 
   ctx.translate(0, bob);
 
-  // Kaki & Sepatu (bottom)
-  const lY = 22 + Math.max(0, leftStep);
-  const rY = 22 + Math.max(0, rightStep);
-  if (direction === "left" || direction === "right") {
-    const lx = 11 + leftStep;
-    const rx = 16 + rightStep;
-    ctx.fillStyle = OUTLINE;
-    ctx.fillRect(lx - 1, 21, 6, 8);
-    ctx.fillRect(rx - 1, 21, 6, 8);
-    ctx.fillStyle = bottom.base;
-    ctx.fillRect(lx, 22, 4, 4);
-    ctx.fillRect(rx, 22, 4, 4);
-    ctx.fillStyle = bottom.shoe;
-    ctx.fillRect(lx, 26, 4, 2);
-    ctx.fillRect(rx, 26, 4, 2);
+  // Kaki & Sepatu (bottom) — terlipat rapat saat duduk (tidak terlihat berdiri)
+  if (seated) {
+    if (direction === "up") {
+      // Saat menghadap meja (up), kaki berada di balik sandaran kursi sehingga tidak menjuntai
+    } else if (direction === "left" || direction === "right") {
+      const kneeX = direction === "right" ? 15 : 10;
+      ctx.fillStyle = OUTLINE;
+      ctx.fillRect(kneeX - 1, 20, 7, 4);
+      ctx.fillStyle = bottom.base;
+      ctx.fillRect(kneeX, 21, 5, 2);
+      ctx.fillStyle = bottom.shoe;
+      ctx.fillRect(kneeX + (direction === "right" ? 3 : 0), 22, 2, 2);
+    } else {
+      ctx.fillStyle = OUTLINE;
+      ctx.fillRect(10, 21, 5, 3);
+      ctx.fillRect(17, 21, 5, 3);
+      ctx.fillStyle = bottom.base;
+      ctx.fillRect(11, 21.5, 3, 1.5);
+      ctx.fillRect(18, 21.5, 3, 1.5);
+      ctx.fillStyle = bottom.shoe;
+      ctx.fillRect(11, 22.5, 3, 1.5);
+      ctx.fillRect(18, 22.5, 3, 1.5);
+    }
   } else {
-    ctx.fillStyle = OUTLINE;
-    ctx.fillRect(9, lY - 1, 6, 7);
-    ctx.fillRect(17, rY - 1, 6, 7);
-    ctx.fillStyle = bottom.base;
-    ctx.fillRect(10, lY, 4, 4);
-    ctx.fillRect(18, rY, 4, 4);
-    ctx.fillStyle = bottom.shoe;
-    ctx.fillRect(10, lY + 4, 4, 2);
-    ctx.fillRect(18, rY + 4, 4, 2);
+    const lY = 22 + Math.max(0, leftStep);
+    const rY = 22 + Math.max(0, rightStep);
+    if (direction === "left" || direction === "right") {
+      const lx = 11 + leftStep;
+      const rx = 16 + rightStep;
+      ctx.fillStyle = OUTLINE;
+      ctx.fillRect(lx - 1, 21, 6, 8);
+      ctx.fillRect(rx - 1, 21, 6, 8);
+      ctx.fillStyle = bottom.base;
+      ctx.fillRect(lx, 22, 4, 4);
+      ctx.fillRect(rx, 22, 4, 4);
+      ctx.fillStyle = bottom.shoe;
+      ctx.fillRect(lx, 26, 4, 2);
+      ctx.fillRect(rx, 26, 4, 2);
+    } else {
+      ctx.fillStyle = OUTLINE;
+      ctx.fillRect(9, lY - 1, 6, 7);
+      ctx.fillRect(17, rY - 1, 6, 7);
+      ctx.fillStyle = bottom.base;
+      ctx.fillRect(10, lY, 4, 4);
+      ctx.fillRect(18, rY, 4, 4);
+      ctx.fillStyle = bottom.shoe;
+      ctx.fillRect(10, lY + 4, 4, 2);
+      ctx.fillRect(18, rY + 4, 4, 2);
+    }
   }
 
   // Tubuh / Baju (top) dengan outline
